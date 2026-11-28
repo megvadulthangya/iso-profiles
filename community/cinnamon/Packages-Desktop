@@ -126,7 +126,6 @@ yelp
 ## GNOME Extra
 
 >extra dconf-editor                # developer tools
-gnome-terminal                     ## TODO: Replace with velocitty
 
 
 ## Themes
