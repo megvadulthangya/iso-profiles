@@ -189,7 +189,7 @@ illyria-wallpaper
 bash-completion
 blueman
 >extra catfish
-dmidecode # optional dependency inxi
+dmidecode                          # optional for inxi
 engrampa
 firefox
 # >extra flashplugin
@@ -259,10 +259,9 @@ xorg-mkfontscale
 
 ## Desktop Utils
 
-perl-file-mimeinfo
+perl-file-mimeinfo                 # optional for xdg-utils
 xdg-desktop-portal-gtk
 xdg-utils
-#xdg-su
 >extra timeshift
 #>extra kernel-alive
 
