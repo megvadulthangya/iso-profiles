@@ -201,11 +201,8 @@ gufw
 >extra audacious
 htop
 inxi
-#>extra libreoffice-still
+#>extra libreoffice-still          # office program is chosen during install
 #light-locker                      # optional for xfce4-session, might double-lock in certain cases
-#>extra microsoft-office-online-jak
-#>extra freeoffice
-#>extra onlyoffice-desktopeditors
 manjaro-hello
 manjaro-application-utility
 manjaro-settings-manager-qt6
