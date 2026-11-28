@@ -211,7 +211,7 @@ manjaro-application-utility
 manjaro-settings-manager-qt6
 manjaro-settings-manager-notifier-qt6
 menulibre
->extra mlocate
+>extra plocate                     # optional for catfish
 mugshot
 network-manager-applet
 pavucontrol                        # optional for xfce4-pulseaudio-plugin
