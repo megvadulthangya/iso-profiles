@@ -74,22 +74,25 @@ ttf-meslo-nerd-font-powerlevel10k  # default font for manjaro-zsh-config
 >extra ttf-liberation
 >extra ttf-droid
 
+
 ## Package management
 
->extra apparmor
 pamac-gtk
 #>extra pamac-snap-plugin
 >extra pamac-flatpak-plugin
 
+
 ## Printing
 
 >extra manjaro-printer
+
 
 ## Display manager
 lightdm
 lightdm-gtk-greeter
 lightdm-gtk-greeter-settings
 accountsservice  # Enhanced user accounts handling
+
 
 ## Xfce Group
 exo
@@ -148,7 +151,16 @@ xfce4-whiskermenu-plugin
 xfce4-xkb-plugin
 
 
-## tumbler optional dependencies
+# engrampa optional dependencies
+7zip                               # 7Z and ARJ archive support
+#brotli                            # Brotli compression support
+#caja                              # File archiver extension
+#cpio                              # RPM support
+unace                              # ACE archive support
+unrar                              # RAR archive support
+
+
+# tumbler optional dependencies
 ffmpegthumbnailer                  # audio and video thumbnails
 poppler-glib                       # PDF thumbnails
 #libgepub                          # EPUB thumbnails
@@ -166,12 +178,14 @@ grub-theme-manjaro
 matcha-gtk-theme
 xcursor-simpleandsoft
 xcursor-vanilla-dmz-aa
-#plymouth # seems there are issues with plymouth and XFCE
+#plymouth                          # issues with Plymouth and Xfce ?
 #plymouth-theme-manjaro
 illyria-wallpaper
 
+
 ## Applications
 
+>extra apparmor
 bash-completion
 blueman
 >extra catfish
@@ -203,18 +217,12 @@ network-manager-applet
 pavucontrol                        # optional for xfce4-pulseaudio-plugin
 powertop
 evince
->extra poppler-data  # CKJ support for pdf
+>extra poppler-data                # CKJ support for pdf
 #>basic sylpheed # mail client
 >extra thunderbird
 #>extra vlc
 >extra viewnior
 >extra yelp
-
-
-# Optional dependencies engrampa
-p7zip  # 7Z and ARJ archive support
-unace  # ACE archive support
-unrar  # RAR archive support
 
 
 ## Documentation
