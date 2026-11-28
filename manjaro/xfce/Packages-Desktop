@@ -91,7 +91,7 @@ pamac-gtk
 lightdm
 lightdm-gtk-greeter
 lightdm-gtk-greeter-settings
-accountsservice  # Enhanced user accounts handling
+#accountsservice                   # required by xfce4-whiskermenu-plugin & mugshot, optional for lightdm
 
 
 ## Xfce Group
