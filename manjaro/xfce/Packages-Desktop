@@ -115,7 +115,7 @@ xfwm4
 
 mousepad
 >basic parole                      # media player
-#ristretto                         # image viewer
+ristretto                          # image viewer
 thunar-archive-plugin
 thunar-media-tags-plugin
 >extra xfburn
@@ -209,16 +209,15 @@ manjaro-settings-manager-qt6
 manjaro-settings-manager-notifier-qt6
 menulibre
 >extra plocate                     # optional for catfish
-mugshot
+mugshot                            # optional for xfce4-whiskermenu-plugin
 network-manager-applet
 pavucontrol                        # optional for xfce4-pulseaudio-plugin
 powertop
 evince
 >extra poppler-data                # CKJ support for pdf
-#>basic sylpheed # mail client
 >extra thunderbird
 #>extra vlc
->extra viewnior
+#>extra viewnior                   # image viewer
 >extra yelp
 
 
