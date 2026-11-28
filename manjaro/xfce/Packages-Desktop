@@ -114,7 +114,7 @@ xfwm4
 ## Xfce Goodies group
 
 mousepad
->basic parole                      # media player
+parole                             # media player
 ristretto                          # image viewer
 thunar-archive-plugin
 thunar-media-tags-plugin
