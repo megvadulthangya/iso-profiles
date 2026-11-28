@@ -68,7 +68,6 @@ ttf-meslo-nerd-font-powerlevel10k  # default font for manjaro-zsh-config
 
 ## Package management
 >extra apparmor
-#>extra gnome-software-snap
 pamac-gtk
 >extra snapd
 >extra snapd-glib
