@@ -263,7 +263,6 @@ perl-file-mimeinfo                 # optional for xdg-utils
 xdg-desktop-portal-gtk
 xdg-utils
 >extra timeshift
-#>extra kernel-alive
 
 
 ## Misc
