@@ -108,27 +108,21 @@ xfdesktop
 xfwm4
 
 
-## XFCE Extras
+## Xfce Goodies group
 
-blueman
-ffmpegthumbnailer  # tumbler - for video thumbnails
-freetype2          # tumbler - for font thumbnails
-gnome-keyring      # fix wlan segfault
-libgsf             # tumbler - for ODF thumbnails
-libopenraw         # tumbler - for RAW thumbnails
-# light-locker     # remove it for now as it might double-lock in certain cases
-xfce4-screensaver
-network-manager-applet
-menulibre
-poppler-glib       # tumbler - for PDF thumbnails
+mousepad
+>basic parole                      # media player
+#ristretto                         # image viewer
 thunar-archive-plugin
 thunar-media-tags-plugin
+>extra xfburn
 xfce4-battery-plugin
 xfce4-clipman-plugin
 >extra xfce4-cpufreq-plugin
 >extra xfce4-cpugraph-plugin
 >extra xfce4-dict
 >extra xfce4-diskperf-plugin
+#xfce4-eyes-plugin
 >extra xfce4-fsguard-plugin
 >extra xfce4-genmon-plugin
 >extra xfce4-mailwatch-plugin
@@ -137,6 +131,9 @@ xfce4-clipman-plugin
 >extra xfce4-netload-plugin
 >extra xfce4-notes-plugin
 xfce4-notifyd
+#xfce4-places-plugin
+xfce4-pulseaudio-plugin
+xfce4-screensaver
 xfce4-screenshooter
 >extra xfce4-sensors-plugin
 >extra xfce4-smartbookmark-plugin
@@ -149,8 +146,15 @@ xfce4-taskmanager
 >extra xfce4-weather-plugin
 xfce4-whiskermenu-plugin
 xfce4-xkb-plugin
-xfce4-pulseaudio-plugin
-pavucontrol
+
+
+## tumbler optional dependencies
+ffmpegthumbnailer                  # audio and video thumbnails
+poppler-glib                       # PDF thumbnails
+#libgepub                          # EPUB thumbnails
+#libgsf                            # ODF thumbnails
+#libopenraw                        # RAW thumbnails
+#freetype2                         # font thumbnails, required by anything that needs it
 
 
 ## Themes
@@ -169,6 +173,7 @@ illyria-wallpaper
 ## Applications
 
 bash-completion
+blueman
 >extra catfish
 dmidecode # optional dependency inxi
 engrampa
@@ -176,12 +181,14 @@ firefox
 # >extra flashplugin
 >extra galculator
 gcolor3
+gnome-keyring                      # fix wlan segfault
 gparted
 gufw
 >extra audacious
 htop
 inxi
 #>extra libreoffice-still
+#light-locker                      # optional for xfce4-session, might double-lock in certain cases
 #>extra microsoft-office-online-jak
 #>extra freeoffice
 #>extra onlyoffice-desktopeditors
@@ -189,10 +196,11 @@ manjaro-hello
 manjaro-application-utility
 manjaro-settings-manager-qt6
 manjaro-settings-manager-notifier-qt6
+menulibre
 >extra mlocate
-mousepad
 mugshot
->basic parole # media player
+network-manager-applet
+pavucontrol                        # optional for xfce4-pulseaudio-plugin
 powertop
 evince
 >extra poppler-data  # CKJ support for pdf
@@ -200,7 +208,6 @@ evince
 >extra thunderbird
 #>extra vlc
 >extra viewnior
->extra xfburn
 >extra yelp
 
 
