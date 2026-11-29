@@ -1,4 +1,5 @@
 ## Network
+
 avahi
 networkmanager
 networkmanager-openconnect
@@ -12,11 +13,15 @@ openssh
 samba
 usb_modeswitch
 
+
 ## Btrfs
+
 grub-btrfs
 >extra timeshift-autosnap-manjaro
 
+
 ## Libraries for Sound/Audio/Video
+
 alsa-firmware
 alsa-utils
 ffmpeg
@@ -34,6 +39,7 @@ manjaro-pipewire
 # ffmpeg depends on jack and pulls in jack2 instead of pipewire-jack
 pipewire-jack
 
+
 ## Connect Packages
 android-tools
 android-udev
@@ -47,7 +53,9 @@ mtpfs
 udiskie
 udisks2
 
+
 ## Fonts
+
 ttf-dejavu
 noto-fonts               # default font
 noto-fonts-cjk           # asian fonts - needed big package, ~76 mb compressed
@@ -66,25 +74,27 @@ ttf-meslo-nerd-font-powerlevel10k  # default font for manjaro-zsh-config
 >extra ttf-liberation
 >extra ttf-droid
 
+
 ## Package management
->extra apparmor
-#>extra gnome-software-snap
+
 pamac-gtk
->extra snapd
->extra snapd-glib
->extra pamac-snap-plugin
+#>extra pamac-snap-plugin
 >extra pamac-flatpak-plugin
 
+
 ## Printing
+
 >extra manjaro-printer
+
 
 ## Display manager
 lightdm
 lightdm-gtk-greeter
 lightdm-gtk-greeter-settings
-accountsservice  # Enhanced user accounts handling
+#accountsservice                   # required by xfce4-whiskermenu-plugin & mugshot, optional for lightdm
 
-## XFCE Group
+
+## Xfce Group
 exo
 garcon
 thunar
@@ -100,26 +110,22 @@ xfconf
 xfdesktop
 xfwm4
 
-## XFCE Extras
-blueman
-ffmpegthumbnailer  # tumbler - for video thumbnails
-freetype2          # tumbler - for font thumbnails
-gnome-keyring      # fix wlan segfault
-libgsf             # tumbler - for ODF thumbnails
-libopenraw         # tumbler - for RAW thumbnails
-# light-locker     # remove it for now as it might double-lock in certain cases
-xfce4-screensaver
-network-manager-applet
-menulibre
-poppler-glib       # tumbler - for PDF thumbnails
+
+## Xfce Goodies group
+
+mousepad
+parole                             # media player
+ristretto                          # image viewer
 thunar-archive-plugin
 thunar-media-tags-plugin
+>extra xfburn
 xfce4-battery-plugin
 xfce4-clipman-plugin
 >extra xfce4-cpufreq-plugin
 >extra xfce4-cpugraph-plugin
 >extra xfce4-dict
 >extra xfce4-diskperf-plugin
+#xfce4-eyes-plugin
 >extra xfce4-fsguard-plugin
 >extra xfce4-genmon-plugin
 >extra xfce4-mailwatch-plugin
@@ -128,6 +134,9 @@ xfce4-clipman-plugin
 >extra xfce4-netload-plugin
 >extra xfce4-notes-plugin
 xfce4-notifyd
+#xfce4-places-plugin
+xfce4-pulseaudio-plugin
+xfce4-screensaver
 xfce4-screenshooter
 >extra xfce4-sensors-plugin
 >extra xfce4-smartbookmark-plugin
@@ -140,10 +149,28 @@ xfce4-taskmanager
 >extra xfce4-weather-plugin
 xfce4-whiskermenu-plugin
 xfce4-xkb-plugin
-xfce4-pulseaudio-plugin
-pavucontrol
+
+
+# engrampa optional dependencies
+7zip                               # 7Z and ARJ archive support
+#brotli                            # Brotli compression support
+#caja                              # File archiver extension
+#cpio                              # RPM support
+unace                              # ACE archive support
+unrar                              # RAR archive support
+
+
+# tumbler optional dependencies
+ffmpegthumbnailer                  # audio and video thumbnails
+poppler-glib                       # PDF thumbnails
+#libgepub                          # EPUB thumbnails
+#libgsf                            # ODF thumbnails
+#libopenraw                        # RAW thumbnails
+#freetype2                         # font thumbnails, required by anything that needs it
+
 
 ## Themes
+
 >extra manjaro-wallpapers-18.0
 >extra wallpapers-2018
 >extra wallpapers-juhraya
@@ -151,64 +178,68 @@ grub-theme-manjaro
 matcha-gtk-theme
 xcursor-simpleandsoft
 xcursor-vanilla-dmz-aa
-#plymouth # seems there are issues with plymouth and XFCE
+#plymouth                          # issues with Plymouth and Xfce ?
 #plymouth-theme-manjaro
 illyria-wallpaper
 
+
 ## Applications
+
+>extra apparmor
 bash-completion
+blueman
 >extra catfish
-dmidecode # optional dependency inxi
+dmidecode                          # optional for inxi
 engrampa
 firefox
 # >extra flashplugin
 >extra galculator
 gcolor3
+gnome-keyring                      # fix wlan segfault
 gparted
 gufw
 >extra audacious
 htop
 inxi
-#>extra libreoffice-still
-#>extra microsoft-office-online-jak
-#>extra freeoffice
-#>extra onlyoffice-desktopeditors
+#>extra libreoffice-still          # office program is chosen during install
+#light-locker                      # optional for xfce4-session, might double-lock in certain cases
 manjaro-hello
 manjaro-application-utility
 manjaro-settings-manager-qt6
 manjaro-settings-manager-notifier-qt6
->extra mlocate
-mousepad
-mugshot
->basic parole # media player
+menulibre
+>extra plocate                     # optional for catfish
+mugshot                            # optional for xfce4-whiskermenu-plugin
+network-manager-applet
+pavucontrol                        # optional for xfce4-pulseaudio-plugin
 powertop
 evince
->extra poppler-data  # CKJ support for pdf
-#>basic sylpheed # mail client
+>extra poppler-data                # CKJ support for pdf
 >extra thunderbird
 #>extra vlc
->extra viewnior
->extra xfburn
+#>extra viewnior                   # image viewer
 >extra yelp
 
-# Optional dependencies engrampa
-p7zip  # 7Z and ARJ archive support
-unace  # ACE archive support
-unrar  # RAR archive support
 
 ## Documentation
+
 #manjaro-documentation-en
 
+
 ## Settings packages
+
 >extra manjaro-xfce-settings
 >basic manjaro-xfce-minimal-settings
 manjaro-browser-settings
 
+
 ## Xorg Input Drivers
+
 xf86-input-elographics
 xf86-input-evdev
 xf86-input-libinput
 xf86-input-void
+
 
 ## Xorg Server and Graphics
 >multilib lib32-libva-intel-driver
@@ -225,15 +256,17 @@ xorg-xinit
 xorg-xkill
 xorg-mkfontscale
 
+
 ## Desktop Utils
-perl-file-mimeinfo
+
+perl-file-mimeinfo                 # optional for xdg-utils
 xdg-desktop-portal-gtk
 xdg-utils
-#xdg-su
 >extra timeshift
-#>extra kernel-alive
+
 
 ## Misc
+
 xiccd # enable color profile settings
 #tlp
 manjaro-awesome-keyring
