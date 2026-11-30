@@ -186,6 +186,7 @@ poppler-data  # encoding data to display PDF documents containing CJK characters
 >extra elisa
 dmidecode # for inxi -m output
 firefox
+firefox-extension-plasma-integration
 htop
 inxi
 kaccounts-providers                # required by kio-gdrive
