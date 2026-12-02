@@ -71,7 +71,7 @@ jobs:
           branch: ${{ matrix.branch }}
           scope: ${{ matrix.scope }}
           version: ${{ steps.time.outputs.time }}-${{ env.VERSION_SUFFIX }}
-          kernel: linux612
+          kernel: linux618
           code-name: "Xorg + Legacy NVIDIA"
 
       - name: Generate README & Upload to SourceForge
@@ -117,7 +117,7 @@ jobs:
           - **Date:** $BUILD_DATE
           - **Version:** ${{ steps.time.outputs.time }}-${{ env.VERSION_SUFFIX }}
           - **Branch:** Manjaro Testing (iso-profiles master, auto-synced from official Manjaro repos)
-          - **Kernel:** linux612 (LTS, 6.12)
+          - **Kernel:** linux618 (LTS, 6.18)
           - **Desktop:** Cinnamon (latest Manjaro Cinnamon edition)
           - **X Server:** Xorg (not XLibre)
           - **Driver Stack:** nvidia-340xx and nvidia-390xx (Debian patchset based, maintained by @megvadulthangya)
@@ -148,14 +148,15 @@ jobs:
           ### 🛠️ System Core
           * Base: Manjaro Testing (auto-synced master)
           * X Server: **Xorg**
-          * Kernel: **linux612** (LTS)
+          * Kernel: **linux618** (LTS)
 
           ### 🎮 NVIDIA Legacy Drivers
           * **nvidia-340xx** — personal revival by @megvadulthangya, Debian patchset based
           * **nvidia-390xx** — Debian patchset based alternative build (same maintainer)
+          * **nvidia-470xx** — Debian patchset based alternative build (same maintainer)
           * DKMS-based, mhwd-integrated
           * Kernel support: 6.1.x / 6.1-rt, 6.6.x / 6.6-rt, 6.12.x / 6.12-rt,
-            6.18.x, 7.1.x, 7.2.x, 7.3.x-rc, **linux-next**
+            6.18.x, 7.1.x, 7.2.x, 7.3.x,7.4.x **linux-next**
 
           ### 🔀 Xorg vs XLibre — important note
           The XLibre ABI split (\`legacyabi\` vs normal) does **not** apply here.
