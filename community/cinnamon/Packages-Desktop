@@ -140,7 +140,8 @@ mint-l-theme                       # required by manjaro-cinnamon settings
 mint-themes                        # required by manjaro-cinnamon settings
 mint-y-icons
 papirus-maia-icon-theme            # required by manjaro-cinnamon settings
-#plymouth-theme-manjaro-cinnamon   # optional for manjaro-cinnamon settings
+plymouth
+plymouth-theme-manjaro-cinnamon   # optional for manjaro-cinnamon settings
 qt5ct
 qt6ct                              # required by manjaro-cinnamon settings
 
@@ -159,8 +160,10 @@ flatpak
 >extra gcolor3
 >extra gnome-screenshot
 >extra gufw
-htop
+btop
 inxi
+cpu-x
+gpu-t-git
 >extra libgsf                      # optional for nemo
 lightdm-settings
 lightdm-slick-greeter              # required by lightdm-settings
