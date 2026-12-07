@@ -31,6 +31,7 @@ grub-btrfs
 >extra manjaro-alsa
 >extra manjaro-gstreamer
 >extra manjaro-pipewire
+pipewire-jack
 alsa-firmware                      # from Awesome-wm
 alsa-utils                         # from Awesome-wm
 ffmpeg                             # from Awesome-wm

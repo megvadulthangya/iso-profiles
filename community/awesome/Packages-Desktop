@@ -35,6 +35,7 @@ manjaro-alsa
 manjaro-gstreamer
 >extra manjaro-modem
 manjaro-pipewire
+pipewire-jack
 mpd
 mpc
 mpv
