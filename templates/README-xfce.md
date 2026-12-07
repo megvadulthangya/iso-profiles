@@ -38,8 +38,8 @@ This respin combines the familiar XFCE desktop with Compiz's animated and 3D eff
 ### 🖥️ Desktop Environment
 
 - **Desktop:** XFCE 4.x
-- **Window Manager:** Compiz with animated and 3D desktop effects
-- **Theme:** Unified **Nordic** color scheme
+- **Window Manager:** Compiz with animated and 3D desktop effects.
+- **Theme:** Unified **Nordic** color scheme.
 
 ### ⚡ Compiz Effects & Performance
 
@@ -63,15 +63,15 @@ The ISO includes the following NVIDIA driver branches:
 
 - **340.108** — legacy, independently maintained
 - **390.157** — legacy, independently maintained
-- **470.xx** — legacy, provided by the official Manjaro repositories
-- **580.xx** — legacy, provided by the official Manjaro repositories
+- **470.xx** — legacy, independently maintained
+- **580.xx** — provided by the official Manjaro repositories
 - **Latest available branch** — provided by the official Manjaro repositories
 
-### 🧰 NVIDIA 340xx / 390xx Legacy Driver Maintenance
+### 🧰 NVIDIA 340xx / 390xx / 470xx Legacy Driver Maintenance
 
-I maintain both the **NVIDIA 340.108 and 390.157 legacy drivers** in my own Manjaro/Arch Linux repositories, including their driver packages and kernel module patchsets.
+I independently maintain the **NVIDIA 340.108, 390.157 and 470.xx legacy driver branches** in my own Manjaro/Arch Linux repositories, including their driver packages and kernel module patchsets.
 
-Both patchsets are based on Debian's NVIDIA kernel patch series, with additional Manjaro/Arch Linux adaptations and ongoing kernel compatibility work.
+All three driver branches use **Debian-based NVIDIA kernel patchsets**, with additional Manjaro/Arch Linux adaptations and ongoing work to maintain compatibility with evolving Linux kernel APIs.
 
 Build testing on Manjaro has covered the following kernel versions and variants:
 
@@ -82,10 +82,10 @@ Build testing on Manjaro has covered the following kernel versions and variants:
 - Linux 7.1
 - Linux 7.2
 - Linux 7.3
-- Linux 7.4-rc
-- Linux 7.4-rc-next
+- Linux 7.4 rc
+- Linux-next
 
-The tested list represents the Manjaro build-test coverage, not a hard upper limit on potential kernel compatibility. The patchsets are adapted to kernel changes as they evolve.
+The listed versions represent build-test coverage, not a hard upper limit on potential kernel compatibility. The patchsets are adapted as Linux kernel interfaces evolve.
 
 ### 🧠 NVIDIA Driver Assistant & MHWD Integration
 
@@ -95,7 +95,7 @@ It detects NVIDIA GPUs, evaluates their architecture and legacy driver requireme
 
 The integration allows MHWD to use these recommendations when selecting the matching driver configuration and kernel module package.
 
-The assistant supports NVIDIA driver selection across the branches available in this Manjaro setup: the independently maintained **340xx and 390xx legacy branches**, alongside the **470xx, 580xx and latest branches provided by the official Manjaro repositories**.
+The assistant supports NVIDIA driver selection across the branches available in this Manjaro setup: the independently maintained **340xx, 390xx and 470xx branches**, alongside the **580xx and latest branches provided by the official Manjaro repositories**.
 
 ### 🧪 NVIDIA Open Kernel Module Testing
 

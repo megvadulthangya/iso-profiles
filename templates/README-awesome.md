@@ -39,8 +39,25 @@ This respin brings together a customized AwesomeWM environment, a keyboard-focus
 
 - **Window Manager:** AwesomeWM 4.x, customized configuration.
 - **Theme:** Unified **Nordic** color scheme and coordinated icons.
-- **Picom:** `picom-pijulius-next-git`, with a GPU-detection script that selects a suitable configuration for the detected hardware.
+- **Picom:** `picom-pijulius-next-git`, with improved GPU detection and hardware-aware compositor configuration.
+- **Clockenstein:** Calendar and alarm integration, including an AwesomeWM widget that displays calendar entries and provides direct alarm controls.
 - **Darktable:** Pre-populated with Stefano Ferro styles and t3mujinpack film emulations. The selection is optimized for Sony Alpha photography but can also be used with other cameras.
+
+### 🗓️ Clockenstein — Calendar & Alarm Integration
+
+The AwesomeWM configuration integrates **Clockenstein** through a dedicated widget that displays calendar entries and provides direct alarm controls.
+
+Calendar events can be viewed at a glance, while alarms can be managed directly from the widget without leaving the current workspace.
+
+This integration extends AwesomeWM beyond its traditional role as a window manager, bringing it closer to a complete desktop experience with convenient, built-in calendar and alarm functionality.
+
+### 🎨 Picom GPU Detection & Low-End Hardware Optimization
+
+The `picom-detect` script used with **picom-pijulius-next-git** provides more precise GPU identification and selects a compositor configuration suited to the detected graphics hardware.
+
+It also explicitly handles **LLVMPipe**, the software-based rendering path. When LLVMPipe is detected, the script now selects the lightest available Picom configuration instead of incorrectly applying a more demanding GPU-oriented profile.
+
+This avoids unnecessary compositor overhead on systems without usable hardware-accelerated rendering and helps maintain a responsive, snappy desktop experience, particularly on low-end hardware.
 
 ### 🛠️ System Core
 
@@ -55,17 +72,17 @@ This respin brings together a customized AwesomeWM environment, a keyboard-focus
 
 The ISO includes the following NVIDIA driver branches:
 
-- **340.108** — legacy, independently maintained
-- **390.157** — legacy, independently maintained
-- **470.xx** — legacy, provided by the official Manjaro repositories
-- **580.xx** — legacy, provided by the official Manjaro repositories
-- **Latest available branch** — provided by the official Manjaro repositories
+- **340.108** — legacy, independently maintained.
+- **390.157** — legacy, independently maintained.
+- **470.xx** — legacy, independently maintained.
+- **580.xx** — provided by the official Manjaro repositories.
+- **Latest available branch** — provided by the official Manjaro repositories.
 
-### 🧰 NVIDIA 340xx / 390xx Legacy Driver Maintenance
+### 🧰 NVIDIA 340xx / 390xx / 470xx Legacy Driver Maintenance
 
-I maintain both the **NVIDIA 340.108 and 390.157 legacy drivers** in my own Manjaro/Arch Linux repositories, including their driver packages and kernel module patchsets.
+I independently maintain the **NVIDIA 340.108, 390.157 and 470.xx legacy driver branches** in my own Manjaro/Arch Linux repositories, including their driver packages and kernel module patchsets.
 
-Both patchsets are based on Debian's NVIDIA kernel patch series, with additional Manjaro/Arch Linux adaptations and ongoing kernel compatibility work.
+All three driver branches use **Debian-based NVIDIA kernel patchsets**, with additional Manjaro/Arch Linux adaptations and ongoing work to maintain compatibility with evolving Linux kernel APIs.
 
 Build testing on Manjaro has covered the following kernel versions and variants:
 
@@ -76,10 +93,10 @@ Build testing on Manjaro has covered the following kernel versions and variants:
 - Linux 7.1
 - Linux 7.2
 - Linux 7.3
-- Linux 7.4-rc
-- Linux 7.4-rc-next
+- Linux 7.4 rc
+- Linux-next
 
-The tested list represents the Manjaro build-test coverage, not a hard upper limit on potential kernel compatibility. The patchsets are adapted to kernel changes as they evolve.
+The listed versions represent build-test coverage, not a hard upper limit on potential kernel compatibility. The patchsets are adapted as Linux kernel interfaces evolve.
 
 ### 🧠 NVIDIA Driver Assistant & MHWD Integration
 
@@ -89,7 +106,7 @@ It detects NVIDIA GPUs, evaluates their architecture and legacy driver requireme
 
 The integration allows MHWD to use these recommendations when selecting the matching driver configuration and kernel module package.
 
-The assistant supports NVIDIA driver selection across the branches available in this Manjaro setup: the independently maintained **340xx and 390xx legacy branches**, alongside the **470xx, 580xx and latest branches provided by the official Manjaro repositories**.
+The assistant supports NVIDIA driver selection across the branches available in this Manjaro setup: the independently maintained **340xx, 390xx and 470xx branches**, alongside the **580xx and latest branches provided by the official Manjaro repositories**.
 
 ### 🧪 NVIDIA Open Kernel Module Testing
 
@@ -146,5 +163,3 @@ For NVIDIA Open Kernel Module testing, please include your GPU model, ISO versio
 - **Respin by:** [@megvadulthangya](https://github.com/megvadulthangya)
 
 ---
-
-*🧪 AI/ML stack: work in progress (WIP). No finished, ready-to-use ISO is currently published.*
