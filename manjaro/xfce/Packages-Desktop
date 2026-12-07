@@ -215,9 +215,7 @@ mugshot
 ##---> >basic parole <--- # media player
 powertop
 ##---> screenfetch <---
-evince
 >extra poppler-data  # CKJ support for pdf
-#>basic sylpheed # mail client
 ##---> >extra thunderbird <---
 #>extra vlc
 ##---> >extra viewnior <---
@@ -326,9 +324,7 @@ xorg-mkfontscale
 perl-file-mimeinfo
 xdg-desktop-portal-gtk
 xdg-utils
-#xdg-su
 >extra timeshift
-#>extra kernel-alive
 
 ## Misc
 xiccd # enable color profile settings

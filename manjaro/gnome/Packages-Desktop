@@ -282,7 +282,6 @@ plymouth-theme-manjaro
 ## Applications
 
 >extra apparmor
-#evince                            # required by sushi
 #evolution                         # thunderbird included instead
 >extra ffmpegthumbnailer
 >extra ffmpeg-audio-thumbnailer

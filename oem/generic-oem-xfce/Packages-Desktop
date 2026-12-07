@@ -181,9 +181,7 @@ mugshot
 >extra pidgin
 powertop
 screenfetch
-evince
 >extra poppler-data  # CKJ support for pdf
-#>basic sylpheed # mail client
 >extra thunderbird
 #>extra vlc
 >extra viewnior
@@ -227,9 +225,7 @@ xorg-mkfontscale
 ## Desktop Utils
 perl-file-mimeinfo
 xdg-utils
-#xdg-su
 >extra timeshift
-#>extra kernel-alive
 
 ## Misc
 gtkhash-thunar

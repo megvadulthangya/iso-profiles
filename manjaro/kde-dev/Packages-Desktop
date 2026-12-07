@@ -252,7 +252,6 @@ plasma-x11-session
 perl-file-mimeinfo
 xdg-utils
 >extra timeshift
-#>extra kernel-alive
 power-profiles-daemon
 
 ## Misc

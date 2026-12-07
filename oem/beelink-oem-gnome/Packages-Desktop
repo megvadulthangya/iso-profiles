@@ -69,7 +69,6 @@ pamac-gtk
 
 >extra baobab
 #epiphany                          # Firefox included as default browser
-evince
 gdm
 gnome-backgrounds
 gnome-calculator
