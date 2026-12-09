@@ -59,7 +59,7 @@ populate_keyring() {
 
 # Process both keyrings
 FAILED=0
-for KEYRING in manjaro-awesome xlibre; do
+for KEYRING in manjaro-awesome xlibre artcraft; do
     populate_keyring "$KEYRING" || FAILED=1
 done
 
