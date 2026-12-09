@@ -46,6 +46,18 @@ A Manjaro-based desktop featuring GNOME with a coordinated Nordic theme and a co
 - **Desktop:** GNOME
 - **Theme:** Unified **Nordic** color scheme
 
+### 🎨 ArtCraft Launcher & Creative Applications
+
+The **ArtCraft Launcher** (`artcraft-launcher`) comes pre-installed in this ISO, providing out-of-the-box access to the growing ecosystem of **ArtCraft open-source creative applications**.
+
+From a single interface, users can discover, install, and keep ArtCraft applications up to date. The collection covers a wide range of creative and productivity workflows, including image editing, vector graphics, video editing, photography, PDF management, motion graphics, animation, audio production, document creation, presentations, CAD, and spreadsheets.
+
+Built as native Rust applications, ArtCraft tools are designed to work directly with local files on your machine.
+
+The launcher provides a convenient starting point for exploring and expanding the creative capabilities of the desktop without requiring users to manually discover and install each application separately.
+
+[Explore ArtCraft](https://getartcraft.com/)
+
 ### 🛠️ System Core
 
 - **Base:** Manjaro TESTING
