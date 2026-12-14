@@ -127,7 +127,7 @@ jobs:
           iso-profiles-repo: 'https://github.com/megvadulthangya/iso-profiles'
           iso-profiles-branch: ${{ env.ISO_PROFILES_BRANCH }}
           build-mirror: ${{ env.BUILD_MIRROR }}
-          additional-trusted-gpg: 'A9A569C8F797B6878E44C4F8FBF4AB57E9BB9D3C D1445F51BC0A8969'
+          additional-trusted-gpg: 'A9A569C8F797B6878E44C4F8FBF4AB57E9BB9D3C D1445F51BC0A8969 2B76741B414AAD6CD33E631213A005C0B9D7C3ED'
           edition: ${{ matrix.edition }}
           branch: testing
           scope: full
