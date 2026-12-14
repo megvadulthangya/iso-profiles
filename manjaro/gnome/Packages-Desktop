@@ -412,6 +412,7 @@ gcolor3
 ##>extra viewnior                  # denied!! (GNOME has loupe)
 flameshot                         # from Awesome-wm (screenshot, kept as requested)
 xnviewmp
+ai.storyteller.artcraft-launcher
 
 # Laptop backlight, power, and input
 ##xorg-xbacklight                  # denied!! (does not work on Wayland)
