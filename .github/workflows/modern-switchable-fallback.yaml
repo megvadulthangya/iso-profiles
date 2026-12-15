@@ -124,6 +124,7 @@ jobs:
           cp templates/*.md /tmp/readme-templates/
 
       - name: image-build-upload
+        id: image-build-upload
         uses: megvadulthangya/manjaro-iso-action@awesome
         with:
           iso-profiles-repo: 'https://github.com/megvadulthangya/iso-profiles'
@@ -770,12 +771,13 @@ jobs:
           done
 
           if [ ${#FALLBACK_EDITIONS[@]} -eq 0 ]; then
-            echo "No GitHub fallback is required; all selected SourceForge uploads succeeded."
             if [ ${#FALLBACK_FAILURES[@]} -gt 0 ] || [ ${#BUILD_FAILURES[@]} -gt 0 ]; then
+              echo "HIBA: Nem áll rendelkezésre sikeres GitHub fallback egyik szükséges editionhöz sem."
               [ ${#FALLBACK_FAILURES[@]} -eq 0 ] || echo "Fallback upload failures: ${FALLBACK_FAILURES[*]}"
               [ ${#BUILD_FAILURES[@]} -eq 0 ] || echo "Build failures: ${BUILD_FAILURES[*]}"
               exit 1
             fi
+            echo "No GitHub fallback is required; all selected SourceForge uploads succeeded."
             exit 0
           fi
 
