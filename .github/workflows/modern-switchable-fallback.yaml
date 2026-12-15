@@ -1,0 +1,899 @@
+name: Modern switchable with GitHub fallback
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_gnome:
+        description: 'Build GNOME edition'
+        type: boolean
+        default: true
+      build_awesome:
+        description: 'Build Awesome edition'
+        type: boolean
+        default: true
+      build_xfce:
+        description: 'Build XFCE edition'
+        type: boolean
+        default: true
+      run_publish_social:
+        description: 'Run publish-social (Pabbly webhook) only when every selected edition reached SourceForge and Internet Archive'
+        type: boolean
+        default: true
+
+env:
+  STACK_SLUG: testing-nvidia-stack
+  VERSION_SUFFIX: respin
+  ISO_PROFILES_BRANCH: modern-xlibre
+  BUILD_MIRROR: https://mirrors.manjaro.org/repo
+  KERNEL: linux618
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: styfle/cancel-workflow-action@0.13.1
+        with:
+          access_token: ${{ github.token }}
+
+      - id: time
+        uses: nanzm/get-time-action@v2.0
+        with:
+          format: 'YYYYMMDDHHmm'
+
+    outputs:
+      release_tag: ${{ steps.time.outputs.time }}
+
+  prepare-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      editions_csv: ${{ steps.set-matrix.outputs.editions_csv }}
+      edition_count: ${{ steps.set-matrix.outputs.edition_count }}
+    steps:
+      - id: set-matrix
+        env:
+          BUILD_GNOME: ${{ inputs.build_gnome }}
+          BUILD_AWESOME: ${{ inputs.build_awesome }}
+          BUILD_XFCE: ${{ inputs.build_xfce }}
+        run: |
+          set -euo pipefail
+          ENTRIES_FILE="$(mktemp)"
+          EDITIONS=()
+
+          if [ "${BUILD_GNOME}" = "true" ]; then
+            echo '{"edition":"gnome","sf_project":"manjaro-gnome-respin","readme_template":"README-gnome.md","sf_folder_url":"https://sourceforge.net/projects/manjaro-gnome-respin/files/Releases/testing-nvidia-stack/"}' >> "$ENTRIES_FILE"
+            EDITIONS+=("gnome")
+          fi
+          if [ "${BUILD_AWESOME}" = "true" ]; then
+            echo '{"edition":"awesome","sf_project":"manjaro-awesome-iso","readme_template":"README-awesome.md","sf_folder_url":"https://sourceforge.net/projects/manjaro-awesome-iso/files/Releases/testing-nvidia-stack/"}' >> "$ENTRIES_FILE"
+            EDITIONS+=("awesome")
+          fi
+          if [ "${BUILD_XFCE}" = "true" ]; then
+            echo '{"edition":"xfce","sf_project":"manjaro-xfce-respin","readme_template":"README-xfce.md","sf_folder_url":"https://sourceforge.net/projects/manjaro-xfce-respin/files/Releases/testing-nvidia-stack/"}' >> "$ENTRIES_FILE"
+            EDITIONS+=("xfce")
+          fi
+
+          if [ ${#EDITIONS[@]} -eq 0 ]; then
+            echo "HIBA: Legalább egy edition-t ki kell választani!"
+            exit 1
+          fi
+
+          MATRIX="$(jq -s -c '{include: .}' "$ENTRIES_FILE")"
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "editions_csv=$(IFS=,; echo "${EDITIONS[*]}")" >> "$GITHUB_OUTPUT"
+          echo "edition_count=${#EDITIONS[@]}" >> "$GITHUB_OUTPUT"
+          echo "Matrix: $MATRIX"
+          rm -f "$ENTRIES_FILE"
+
+  build-release:
+    runs-on: ubuntu-latest
+    needs: [prepare-release, prepare-matrix]
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare-matrix.outputs.matrix) }}
+
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: styfle/cancel-workflow-action@0.13.1
+        with:
+          access_token: ${{ github.token }}
+
+      - name: Save README templates to /tmp
+        run: |
+          mkdir -p /tmp/readme-templates
+          cp templates/*.md /tmp/readme-templates/
+
+      - name: image-build-upload
+        uses: megvadulthangya/manjaro-iso-action@awesome
+        with:
+          iso-profiles-repo: 'https://github.com/megvadulthangya/iso-profiles'
+          iso-profiles-branch: ${{ env.ISO_PROFILES_BRANCH }}
+          build-mirror: ${{ env.BUILD_MIRROR }}
+          additional-trusted-gpg: 'A9A569C8F797B6878E44C4F8FBF4AB57E9BB9D3C D1445F51BC0A8969 2B76741B414AAD6CD33E631213A005C0B9D7C3ED'
+          edition: ${{ matrix.edition }}
+          branch: testing
+          scope: full
+          version: ${{ env.VERSION_SUFFIX }}
+          kernel: ${{ env.KERNEL }}
+          code-name: "Nordic"
+
+      - name: Prepare release dir + README from template
+        id: prepare-release-dir
+        env:
+          VERSION: ${{ env.VERSION_SUFFIX }}
+          STACK_SLUG: ${{ env.STACK_SLUG }}
+          EDITION: ${{ matrix.edition }}
+          TEMPLATE_FILE: ${{ matrix.readme_template }}
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="release"
+          mkdir -p "$RELEASE_DIR"
+
+          mapfile -t ISO_FILES < <(find . -maxdepth 1 -name "*.iso" -type f)
+          ISO_COUNT=${#ISO_FILES[@]}
+          if [ "$ISO_COUNT" -ne 1 ]; then
+            echo "HIBA: Pontosan 1 ISO fájl szükséges, talált: $ISO_COUNT"
+            printf '  %s\n' "${ISO_FILES[@]}"
+            exit 1
+          fi
+
+          ISO_FILE="${ISO_FILES[0]}"
+          ISO_FILENAME="$(basename "$ISO_FILE")"
+
+          mv "$ISO_FILE" "$RELEASE_DIR/"
+          mv "${ISO_FILE}".sha* "$RELEASE_DIR/" 2>/dev/null || true
+
+          README_PATH="$RELEASE_DIR/README.md"
+          BUILD_DATE_VAL="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          sed -e "s|{{BUILD_DATE}}|${BUILD_DATE_VAL}|g" \
+              -e "s|{{VERSION}}|${VERSION}|g" \
+              -e "s|{{STACK_SLUG}}|${STACK_SLUG}|g" \
+              -e "s|{{EDITION}}|${EDITION}|g" \
+              "/tmp/readme-templates/${TEMPLATE_FILE}" > "$README_PATH"
+
+          echo "README generálva: $README_PATH"
+          echo "iso_dir=$RELEASE_DIR" >> "$GITHUB_OUTPUT"
+          echo "iso_filename=$ISO_FILENAME" >> "$GITHUB_OUTPUT"
+
+      # SourceForge is the primary destination. A failure here must not stop
+      # the Internet Archive upload or the GitHub fallback preparation.
+      - name: Upload to SourceForge
+        id: upload-sourceforge
+        if: success()
+        continue-on-error: true
+        env:
+          SF_USER: ${{ secrets.SF_USERNAME }}
+          SF_KEY: ${{ secrets.SF_SSH_KEY }}
+          SF_PROJECT: ${{ matrix.sf_project }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SF_USER:-}" ]; then
+            echo "HIBA: Az SF_USER változó üres!"
+            exit 1
+          fi
+          if [ -z "${SF_KEY:-}" ]; then
+            echo "HIBA: Az SF_KEY változó üres!"
+            exit 1
+          fi
+
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SF_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          unset SF_KEY
+
+          ssh-keyscan -H frs.sourceforge.net shell.sourceforge.net web.sourceforge.net >> ~/.ssh/known_hosts
+
+          RELEASE_DIR="${{ steps.prepare-release-dir.outputs.iso_dir }}"
+          BASE_REMOTE="/home/frs/project/$SF_PROJECT"
+          REMOTE_TARGET="$BASE_REMOTE/Releases/$STACK_SLUG/${{ needs.prepare-release.outputs.release_tag }}/full"
+
+          cat > sftp_commands.txt <<SFTP
+          -mkdir $BASE_REMOTE/Releases
+          -mkdir $BASE_REMOTE/Releases/$STACK_SLUG
+          -mkdir $BASE_REMOTE/Releases/$STACK_SLUG/${{ needs.prepare-release.outputs.release_tag }}
+          -mkdir $REMOTE_TARGET
+          SFTP
+
+          sftp -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -i ~/.ssh/id_ed25519 -b sftp_commands.txt "$SF_USER@frs.sourceforge.net"
+
+          rsync -avP -e "ssh -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -i ~/.ssh/id_ed25519" \
+            "$RELEASE_DIR"/*.iso "$RELEASE_DIR"/*.sha* "$RELEASE_DIR"/README.md \
+            "$SF_USER@frs.sourceforge.net:$REMOTE_TARGET/"
+
+      - name: Prune SourceForge – keep only 2 latest releases
+        id: prune-sourceforge
+        if: steps.upload-sourceforge.outcome == 'success'
+        continue-on-error: true
+        env:
+          SF_USER: ${{ secrets.SF_USERNAME }}
+          SF_KEY: ${{ secrets.SF_SSH_KEY }}
+          SF_PROJECT: ${{ matrix.sf_project }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SF_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          unset SF_KEY
+          ssh-keyscan -H frs.sourceforge.net shell.sourceforge.net web.sourceforge.net >> ~/.ssh/known_hosts
+
+          BASE_REMOTE="/home/frs/project/$SF_PROJECT"
+          STACK_REMOTE="$BASE_REMOTE/Releases/$STACK_SLUG"
+
+          sftp_run() {
+            sftp -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -i ~/.ssh/id_ed25519 -b "$1" "$SF_USER@frs.sourceforge.net"
+          }
+
+          sftp_ls_names() {
+            local tmp_batch
+            tmp_batch="$(mktemp)"
+            printf 'ls -1 %s\n' "$1" > "$tmp_batch"
+            sftp_run "$tmp_batch" 2>&1 | sed 's/^sftp> //' | grep -vE '^(Connected to |Fetching |Can.t |No such file|not found|Failure$)' | awk -F'/' 'NF{print $NF}' | sed '/^$/d' || true
+            rm -f "$tmp_batch"
+          }
+
+          mapfile -t TAGS < <(sftp_ls_names "$STACK_REMOTE" | grep -E '^[0-9]{12}$' | sort)
+          TAG_COUNT=${#TAGS[@]}
+          if [ "$TAG_COUNT" -le 2 ]; then
+            exit 0
+          fi
+
+          mapfile -t DELETE_TAGS < <(printf '%s\n' "${TAGS[@]}" | head -n -2)
+          for old_tag in "${DELETE_TAGS[@]}"; do
+            mapfile -t SCOPES < <(sftp_ls_names "$STACK_REMOTE/$old_tag" | sort)
+            BATCH_DEL="$(mktemp)"
+            for scope in "${SCOPES[@]}"; do
+              mapfile -t FILES < <(sftp_ls_names "$STACK_REMOTE/$old_tag/$scope" || true)
+              for f in "${FILES[@]}"; do
+                printf '%s\n' "-rm $STACK_REMOTE/$old_tag/$scope/$f" >> "$BATCH_DEL"
+              done
+              printf '%s\n' "-rmdir $STACK_REMOTE/$old_tag/$scope" >> "$BATCH_DEL"
+            done
+            printf '%s\n' "-rmdir $STACK_REMOTE/$old_tag" >> "$BATCH_DEL"
+            sftp_run "$BATCH_DEL" || true
+            rm -f "$BATCH_DEL"
+          done
+
+      # This remains a single, un-split ISO upload. continue-on-error lets the
+      # GitHub fallback run even when Internet Archive is unavailable.
+      - name: Upload to Internet Archive
+        id: upload-internet-archive
+        if: success()
+        continue-on-error: true
+        uses: nick2bad4u/internet-archive-upload@1cdb640f1bd8b06c29ef86a7d323d8c2e51eda89
+        with:
+          access-key: ${{ secrets.IA_ACCESS_KEY }}
+          secret-key: ${{ secrets.IA_SECRET_KEY }}
+          identifier: manjaro-${{ matrix.edition }}-respin-${{ env.STACK_SLUG }}
+          files: ${{ steps.prepare-release-dir.outputs.iso_dir }}
+          title: "Manjaro ${{ matrix.edition }} Respin - Nordic Themed"
+          creator: "megvadulthangya"
+          date: ${{ needs.prepare-release.outputs.release_tag }}
+          language: "eng"
+          description: "Custom Manjaro Linux ${{ matrix.edition }} respin with a unified Nordic theme. Based on the Manjaro Testing branch. NVIDIA drivers (Debian-based patchset for 390), BTRFS filesystem, Timeshift snapshots. Version: ${{ env.VERSION_SUFFIX }}. Kernel: ${{ env.KERNEL }}."
+          subject: "Linux; Manjaro; ${{ matrix.edition }}; Nordic; Respin"
+
+      # Only the GitHub fallback gets a multi-volume ZIP. The original ISO
+      # remains untouched for SourceForge and Internet Archive.
+      - name: Prepare GitHub fallback package
+        id: prepare-github-fallback
+        if: steps.upload-sourceforge.outcome == 'failure'
+        env:
+          EDITION: ${{ matrix.edition }}
+          ISO_DIR: ${{ steps.prepare-release-dir.outputs.iso_dir }}
+          ISO_FILENAME: ${{ steps.prepare-release-dir.outputs.iso_filename }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "$ISO_DIR/$ISO_FILENAME" ]; then
+            echo "HIBA: Az eredeti ISO nem található: $ISO_DIR/$ISO_FILENAME"
+            exit 1
+          fi
+
+          if ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y zip
+          fi
+
+          cd "$ISO_DIR"
+          SHA_FILE="$ISO_FILENAME.sha256"
+          if [ ! -s "$SHA_FILE" ]; then
+            echo "HIBA: Az ISO SHA-256 fájlja hiányzik: $SHA_FILE"
+            exit 1
+          fi
+
+          echo "=== Original ISO checksum ==="
+          sha256sum -c "$SHA_FILE"
+
+          ARCHIVE_NAME="$ISO_FILENAME.zip"
+          echo "Creating split ZIP archive: $ARCHIVE_NAME"
+          zip -0 -s 1900m "$ARCHIVE_NAME" "$ISO_FILENAME"
+
+          echo "=== Checking GitHub Release asset sizes ==="
+          shopt -s nullglob
+          VOLUME_FILES=("$ISO_FILENAME".z[0-9][0-9] "$ARCHIVE_NAME")
+          if [ ${#VOLUME_FILES[@]} -eq 0 ]; then
+            echo "HIBA: Nem keletkezett ZIP-archívum."
+            exit 1
+          fi
+
+          MAX_ASSET_BYTES=$((2 * 1024 * 1024 * 1024))
+          for file in "${VOLUME_FILES[@]}"; do
+            [ -f "$file" ] || continue
+            size=$(stat -c '%s' "$file")
+            printf '%-65s %12s bytes\n' "$file" "$size"
+            if [ "$size" -ge "$MAX_ASSET_BYTES" ]; then
+              echo "HIBA: A GitHub Release asset elérte vagy meghaladta a 2 GiB méretkorlátot: $file"
+              exit 1
+            fi
+          done
+
+          case "$EDITION" in
+            awesome) README_LABEL="Awesome" ;;
+            xfce)    README_LABEL="XFCE" ;;
+            gnome)   README_LABEL="GNOME" ;;
+            *)
+              echo "HIBA: Ismeretlen edition: $EDITION"
+              exit 1
+              ;;
+          esac
+
+          README_GITHUB="README-${README_LABEL}.md"
+          cp README.md "$README_GITHUB"
+
+          {
+            printf '\n\n---\n\n'
+            printf '# GitHub fallback download and extraction / GitHub tartalék letöltés és kicsomagolás\n\n'
+            printf '**Edition / Kiadás:** %s\n\n' "$README_LABEL"
+            printf '**Original ISO / Eredeti ISO:** `%s`\n\n' "$ISO_FILENAME"
+            printf '**Split ZIP archive / Darabolt ZIP-archívum:** `%s`\n\n' "$ARCHIVE_NAME"
+            printf '**SHA-256 file / SHA-256 ellenőrzőfájl:** `%s`\n\n' "$SHA_FILE"
+            cat <<'GUIDE'
+          ## 🇬🇧 English — Windows and Linux
+          
+          1. Download **every archive part** for this edition (`.z01`, `.z02`, and so on, plus the final `.zip` file). Also download this README and the `.iso.sha256` file.
+          2. Keep all downloaded parts in the **same folder**. Do not rename the files and do not extract an individual `.z01` part.
+          3. **Windows:** Install [7-Zip](https://www.7-zip.org/). Right-click the final `.zip` file and choose **7-Zip → Extract Here** (or **Extract to...**).
+          4. **Linux:** With 7-Zip installed, open a terminal in the download folder and run the command shown below. On systems where the executable is named `7z`, use `7z` instead of `7zz`.
+          5. The extraction recreates the original, complete ISO image. The ISO itself is not split.
+          
+          ### Linux extraction command
+          
+          GUIDE
+            printf '\n```bash\n7zz x "%s"\n```\n\n' "$ARCHIVE_NAME"
+            cat <<'GUIDE'
+          ### Verify the original ISO (recommended)
+          
+          **Windows — PowerShell:**
+          
+          GUIDE
+            printf '\n```powershell\n$iso = "%s"\n$expected = (Get-Content "$($iso).sha256" -Raw).Trim().Split()[0]\n$actual = (Get-FileHash -LiteralPath $iso -Algorithm SHA256).Hash\nif ($actual -ieq $expected) { Write-Host "SHA-256 verification successful!" } else { throw "SHA-256 verification FAILED!" }\n```\n\n' "$ISO_FILENAME"
+            cat <<'GUIDE'
+          **Linux — Terminal:**
+          
+          GUIDE
+            printf '\n```bash\nsha256sum -c "%s"\n```\n\n' "$SHA_FILE"
+            cat <<'GUIDE'
+          A successful check reports `OK` on Linux or `SHA-256 verification successful!` on Windows.
+          
+          ---
+          
+          ## 🇭🇺 Magyar útmutató — Windows és Linux
+          
+          1. Töltsd le **az adott kiadáshoz tartozó összes archívumrészt** (`.z01`, `.z02` stb., valamint az utolsó `.zip` fájlt). Töltsd le ezt a README-t és a `.iso.sha256` ellenőrzőfájlt is.
+          2. Tartsd az összes letöltött részt **ugyanabban a mappában**. Ne nevezd át a fájlokat, és ne próbálj külön egy `.z01` fájlt kicsomagolni.
+          3. **Windows:** Telepítsd a [7-Zip](https://www.7-zip.org/) programot. Kattints jobb gombbal az utolsó `.zip` fájlra, majd válaszd a **7-Zip → Extract Here (Kicsomagolás ide)** vagy az **Extract to...** lehetőséget.
+          4. **Linux:** Telepített 7-Zip mellett nyiss terminált a letöltési mappában, és futtasd az alábbi parancsot. Ha a program nálad `7z` néven érhető el, a `7zz` helyett azt használd.
+          5. A kicsomagolás visszaállítja az eredeti, teljes ISO-képfájlt. Maga az ISO nincs feldarabolva.
+          
+          ### Linux kicsomagolási parancs
+          
+          GUIDE
+            printf '\n```bash\n7zz x "%s"\n```\n\n' "$ARCHIVE_NAME"
+            cat <<'GUIDE'
+          ### Az eredeti ISO ellenőrzése (ajánlott)
+          
+          **Windows — PowerShell:**
+          
+          GUIDE
+            printf '\n```powershell\n$iso = "%s"\n$expected = (Get-Content "$($iso).sha256" -Raw).Trim().Split()[0]\n$actual = (Get-FileHash -LiteralPath $iso -Algorithm SHA256).Hash\nif ($actual -ieq $expected) { Write-Host "SHA-256 ellenőrzés sikeres!" } else { throw "SHA-256 ellenőrzés SIKERTELEN!" }\n```\n\n' "$ISO_FILENAME"
+            cat <<'GUIDE'
+          **Linux — Terminál:**
+          
+          GUIDE
+            printf '\n```bash\nsha256sum -c "%s"\n```\n\n' "$SHA_FILE"
+            cat <<'GUIDE'
+          Sikeres ellenőrzés esetén Linuxon az eredmény `OK`, Windowson pedig `SHA-256 ellenőrzés sikeres!`.
+          
+          ### Support / Támogatás
+          
+          For feedback or bug reports, please open an issue:
+          https://github.com/megvadulthangya/iso-profiles/issues
+          
+          Visszajelzéshez vagy hibajelentéshez nyiss GitHub issue-t:
+          https://github.com/megvadulthangya/iso-profiles/issues
+          GUIDE
+          } >> "$README_GITHUB"
+
+          echo "GitHub README created: $README_GITHUB"
+          echo "archive_name=$ARCHIVE_NAME" >> "$GITHUB_OUTPUT"
+          echo "readme_name=$README_GITHUB" >> "$GITHUB_OUTPUT"
+
+      - name: Upload GitHub fallback files as workflow artifact
+        if: steps.upload-sourceforge.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-fallback-${{ matrix.edition }}
+          path: |
+            release/*.iso.z[0-9][0-9]
+            release/*.iso.zip
+            release/*.iso.sha*
+            release/README-*.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      # Internet Archive failure is tolerated only when SourceForge failed
+      # and the GitHub fallback is available. If SourceForge succeeded but IA
+      # failed, mark the edition as failed and do not create a GitHub fallback.
+      - name: Fail when SourceForge succeeded but Internet Archive failed
+        if: steps.upload-sourceforge.outcome == 'success' && steps.upload-internet-archive.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "ERROR: SourceForge upload succeeded, but Internet Archive upload failed."
+          echo "GitHub fallback is intentionally reserved for SourceForge failures."
+          exit 1
+
+      - name: Create per-edition manifest
+        id: create-manifest
+        if: steps.upload-sourceforge.outcome == 'success' && steps.upload-internet-archive.outcome == 'success'
+        env:
+          ISO_FILENAME: ${{ steps.prepare-release-dir.outputs.iso_filename }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          EDITION: ${{ matrix.edition }}
+          SF_PROJECT: ${{ matrix.sf_project }}
+          SF_FOLDER_URL: ${{ matrix.sf_folder_url }}
+          SF_OUTCOME: ${{ steps.upload-sourceforge.outcome }}
+          IA_OUTCOME: ${{ steps.upload-internet-archive.outcome }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_ID="manjaro-${EDITION}-respin-${STACK_SLUG}"
+          ARCHIVE_ITEM_URL="https://archive.org/details/${ARCHIVE_ID}"
+
+          mkdir -p /tmp/manifests
+          OUT_FILE="/tmp/manifests/${EDITION}.json"
+
+          jq -n \
+            --arg schema_version "1" \
+            --arg workflow_family "modern" \
+            --arg workflow_run_id "${GITHUB_RUN_ID}" \
+            --arg release_tag "$RELEASE_TAG" \
+            --arg stack_slug "$STACK_SLUG" \
+            --arg version "$VERSION_SUFFIX" \
+            --arg kernel "$KERNEL" \
+            --arg profile_branch "$ISO_PROFILES_BRANCH" \
+            --arg edition "$EDITION" \
+            --arg iso_filename "$ISO_FILENAME" \
+            --arg sourceforge_project "$SF_PROJECT" \
+            --arg sourceforge_upload_outcome "$SF_OUTCOME" \
+            --arg internet_archive_upload_outcome "$IA_OUTCOME" \
+            --arg sourceforge_folder_url "$SF_FOLDER_URL" \
+            --arg archive_identifier "$ARCHIVE_ID" \
+            --arg archive_item_url "$ARCHIVE_ITEM_URL" \
+            '{
+              schema_version: ($schema_version|tonumber),
+              workflow_family: $workflow_family,
+              workflow_run_id: $workflow_run_id,
+              release_tag: $release_tag,
+              stack_slug: $stack_slug,
+              version: $version,
+              kernel: $kernel,
+              profile_branch: $profile_branch,
+              edition: $edition,
+              iso_filename: $iso_filename,
+              sourceforge_project: $sourceforge_project,
+              sourceforge_upload_outcome: $sourceforge_upload_outcome,
+              internet_archive_upload_outcome: $internet_archive_upload_outcome,
+              sourceforge_folder_url: $sourceforge_folder_url,
+              archive_identifier: $archive_identifier,
+              archive_item_url: $archive_item_url
+            }' > "$OUT_FILE"
+
+          cat "$OUT_FILE"
+
+      - name: Upload manifest artifact
+        if: steps.upload-sourceforge.outcome == 'success' && steps.upload-internet-archive.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifest-modern-${{ matrix.edition }}
+          path: /tmp/manifests/${{ matrix.edition }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # This single job runs after all selected editions have finished. It collects
+  # only the editions whose SourceForge upload failed, then creates one Release.
+  publish-github-fallback:
+    runs-on: ubuntu-latest
+    needs: [prepare-release, prepare-matrix, build-release]
+    if: ${{ always() && needs.prepare-release.result == 'success' && needs.build-release.result != 'cancelled' }}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Detect GitHub fallback artifacts
+        id: detect-fallback-artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          COUNT="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name | startswith("github-fallback-"))] | length')"
+          echo "Fallback artifacts found: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "has_artifacts=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_artifacts=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download GitHub fallback artifacts
+        id: download-fallback
+        if: steps.detect-fallback-artifacts.outputs.has_artifacts == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: github-fallback-*
+          path: /tmp/github-fallback-assets
+          merge-multiple: true
+
+      - name: Prepare bilingual GitHub Release description
+        id: prepare-fallback-release
+        if: always() && steps.download-fallback.outcome != 'failure'
+        env:
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          EXPECTED_EDITIONS: ${{ needs.prepare-matrix.outputs.editions_csv }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET_DIR="/tmp/github-fallback-assets"
+          mkdir -p "$ASSET_DIR"
+          NOTES_FILE="/tmp/github-fallback-release-notes.md"
+          echo "has_assets=false" >> "$GITHUB_OUTPUT"
+
+          README_FILES=()
+          for LABEL in Awesome XFCE GNOME; do
+            README_NAME="README-${LABEL}.md"
+            if [ -f "$ASSET_DIR/$README_NAME" ]; then
+              README_FILES+=("$README_NAME")
+            fi
+          done
+          if [ ${#README_FILES[@]} -eq 0 ]; then
+            echo "No edition encountered a SourceForge upload failure. No GitHub Release is needed."
+            exit 0
+          fi
+
+          cat > "$NOTES_FILE" <<'NOTES'
+          # Manjaro Nordic Respin — GitHub fallback release
+
+          ## 🇬🇧 English
+
+          This is an automatic fallback release. It contains only the desktop editions whose SourceForge upload failed. Internet Archive publication is handled independently; check the corresponding archive item for its publication status.
+
+          ### Included editions and files
+
+          Download **all archive parts** for the edition you need, together with its SHA-256 file and its edition-specific README. The README filename identifies the matching desktop edition.
+
+          NOTES
+
+          for README_NAME in "${README_FILES[@]}"; do
+            LABEL="${README_NAME#README-}"
+            LABEL="${LABEL%.md}"
+            EDITION="${LABEL,,}"
+            SHA_FILE="$(find "$ASSET_DIR" -maxdepth 1 -type f -name "*-${EDITION}-*.iso.sha*" -printf '%f\n' | head -n 1)"
+            if [ -z "$SHA_FILE" ]; then
+              echo "HIBA: Nem található SHA fájl ehhez: $README_NAME"
+              exit 1
+            fi
+            ISO_FILENAME="${SHA_FILE%.sha256}"
+            ARCHIVE_NAME="${ISO_FILENAME}.zip"
+
+            {
+              printf '\n### %s\n\n' "$LABEL"
+              printf '%s\n' "- README: \`$README_NAME\`"
+              printf '%s\n' "- Split ZIP archive: \`$ARCHIVE_NAME\`"
+              printf '%s\n' "- ISO checksum: \`$SHA_FILE\`"
+              printf '%s\n' "- Archive volumes:"
+              shopt -s nullglob
+              VOLUMES=("$ASSET_DIR/${ISO_FILENAME}.z"[0-9][0-9] "$ASSET_DIR/$ARCHIVE_NAME")
+              for volume in "${VOLUMES[@]}"; do
+                printf '  - `%s`\n' "$(basename "$volume")"
+              done
+              shopt -u nullglob
+            } >> "$NOTES_FILE"
+          done
+
+          cat >> "$NOTES_FILE" <<'NOTES'
+
+          ### Windows — 7-Zip
+
+          1. Download every volume for the chosen edition and keep them in the same folder.
+          2. Install [7-Zip](https://www.7-zip.org/), right-click the final `.zip` file, then choose **7-Zip → Extract Here** (or **Extract to...**).
+          3. Do not open an individual `.z01`/`.z02` volume. Open the final `.zip` file.
+          4. Verify the extracted ISO with the PowerShell command in the matching edition README.
+
+          ### Linux — 7-Zip
+
+          Keep all volumes in one folder, open a terminal there, and run `7zz x "<ISO filename>.zip"` (use `7z` instead if that is the executable name provided by your distribution). The matching edition README contains the exact archive name and SHA-256 verification command.
+
+          ---
+
+          ## 🇭🇺 Magyar útmutató
+
+          Ez egy automatikus tartalék kiadás. Kizárólag azok az asztali kiadások szerepelnek benne, amelyek SourceForge-feltöltése sikertelen volt. Az Internet Archive-ra történő publikálás ettől független; annak eredményét az adott archívum eleménél ellenőrizd.
+
+          ### A kiadásokhoz tartozó fájlok
+
+          Töltsd le **az összes archívumrészt** a kiválasztott kiadáshoz, valamint a hozzá tartozó SHA-256 fájlt és az adott kiadás README-jét. A README fájlneve egyértelműen azonosítja, melyik asztali kiadáshoz tartozik.
+
+          ### Windows — 7-Zip
+
+          1. Töltsd le a kiválasztott kiadás összes archívumrészét, és tartsd őket ugyanabban a mappában.
+          2. Telepítsd a [7-Zip](https://www.7-zip.org/) programot, kattints jobb gombbal az utolsó `.zip` fájlra, majd válaszd a **7-Zip → Extract Here (Kicsomagolás ide)** lehetőséget.
+          3. Ne külön a `.z01` vagy `.z02` fájlt nyisd meg, hanem az utolsó `.zip` fájlt.
+          4. Az ISO ellenőrzéséhez használd a megfelelő kiadás README-jében található PowerShell-parancsot.
+
+          ### Linux — 7-Zip
+
+          Tartsd az összes archívumrészt egy mappában, nyiss ott terminált, majd futtasd a `7zz x "<ISO fájlnév>.zip"` parancsot (ha a disztribúciód `7z` néven telepíti, azt használd). A pontos archívumnevet és SHA-256 ellenőrző parancsot az adott kiadás README-je tartalmazza.
+
+          **Fontos:** az ISO csak a GitHub Release méretkorlátja miatt kerül többkötetes ZIP-be. A SourceForge-ra és az Internet Archive-ra az eredeti, teljes ISO kerül feltöltésre.
+          NOTES
+
+          echo "has_assets=true" >> "$GITHUB_OUTPUT"
+          echo "release_notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          echo "fallback_editions=${README_FILES[*]}"
+          cat "$NOTES_FILE"
+
+      - name: Create GitHub fallback Release
+        if: steps.prepare-fallback-release.outputs.has_assets == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET_DIR="/tmp/github-fallback-assets"
+          NOTES_FILE="${{ steps.prepare-fallback-release.outputs.release_notes_file }}"
+          FALLBACK_TAG="manjaro-respin-fallback-${RELEASE_TAG}-${GITHUB_RUN_ID}"
+          RELEASE_TITLE="Manjaro Nordic Respin — SourceForge fallback (${RELEASE_TAG})"
+
+          mapfile -d '' -t ASSETS < <(find "$ASSET_DIR" -maxdepth 1 -type f -print0 | sort -z)
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "HIBA: Nincsenek feltölthető GitHub Release assetek."
+            exit 1
+          fi
+
+          echo "GitHub Release tag: $FALLBACK_TAG"
+          echo "Assets to upload: ${#ASSETS[@]}"
+          printf '  %s\n' "${ASSETS[@]}"
+
+          gh release create "$FALLBACK_TAG" "${ASSETS[@]}" \
+            --title "$RELEASE_TITLE" \
+            --target "$GITHUB_SHA" \
+            --notes-file "$NOTES_FILE"
+
+          echo "GitHub fallback Release published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${FALLBACK_TAG}"
+
+  publish-social:
+    runs-on: ubuntu-latest
+    needs: [prepare-release, prepare-matrix, build-release]
+    # Pabbly is considered only when requested. The manifest check below
+    # suppresses publication if even one selected edition missed either
+    # SourceForge or Internet Archive.
+    if: ${{ always() && inputs.run_publish_social }}
+    steps:
+      - name: Download all successful-publication manifests
+        id: download-manifests
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: manifest-modern-*
+          path: /tmp/manifests
+          merge-multiple: true
+
+      - name: Validate manifests and build aggregate payload
+        id: validate-manifests
+        env:
+          EXPECTED_RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          EXPECTED_EDITIONS_CSV: ${{ needs.prepare-matrix.outputs.editions_csv }}
+          EXPECTED_EDITION_COUNT: ${{ needs.prepare-matrix.outputs.edition_count }}
+        run: |
+          set -euo pipefail
+          MANIFEST_DIR="/tmp/manifests"
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+
+          if [ ! -d "$MANIFEST_DIR" ]; then
+            echo "No successful SourceForge + Internet Archive manifest artifacts. Pabbly will not run."
+            exit 0
+          fi
+
+          if [ -z "${EXPECTED_EDITION_COUNT:-}" ] || [ "$EXPECTED_EDITION_COUNT" -lt 1 ]; then
+            echo "No valid edition matrix was produced. Pabbly will not run."
+            exit 0
+          fi
+
+          IFS=',' read -ra EXPECTED_EDITIONS <<< "$EXPECTED_EDITIONS_CSV"
+
+          FILE_COUNT=$(find "$MANIFEST_DIR" -maxdepth 1 -name '*.json' -type f | wc -l)
+          echo "Talált manifest fájlok: $FILE_COUNT (várt: $EXPECTED_EDITION_COUNT)"
+
+          if [ "$FILE_COUNT" -ne "$EXPECTED_EDITION_COUNT" ]; then
+            echo "Nem minden kiválasztott edition jutott el sikeresen a SourceForge-ra és az Internet Archive-ra. Pabbly publikálás kihagyva."
+            exit 0
+          fi
+
+          for ed in "${EXPECTED_EDITIONS[@]}"; do
+            mf="$MANIFEST_DIR/${ed}.json"
+            if [ ! -f "$mf" ]; then
+              echo "HIBA: Hiányzó manifest: ${ed}.json"
+              exit 1
+            fi
+            file_edition=$(jq -r '.edition' "$mf")
+            if [ "$file_edition" != "$ed" ]; then
+              echo "HIBA: ${ed}.json edition mezője: '$file_edition' (várt: '$ed')"
+              exit 1
+            fi
+
+            family=$(jq -r '.workflow_family' "$mf")
+            tag=$(jq -r '.release_tag' "$mf")
+            slug=$(jq -r '.stack_slug' "$mf")
+            sf_out=$(jq -r '.sourceforge_upload_outcome' "$mf")
+            ia_out=$(jq -r '.internet_archive_upload_outcome' "$mf")
+            iso=$(jq -r '.iso_filename' "$mf")
+            folder_url=$(jq -r '.sourceforge_folder_url' "$mf")
+            sf_project=$(jq -r '.sourceforge_project' "$mf")
+            arch_id=$(jq -r '.archive_identifier' "$mf")
+            ia_url=$(jq -r '.archive_item_url' "$mf")
+
+            case "$ed" in
+              gnome)
+                expected_project="manjaro-gnome-respin"
+                expected_folder="https://sourceforge.net/projects/manjaro-gnome-respin/files/Releases/testing-nvidia-stack/"
+                ;;
+              awesome)
+                expected_project="manjaro-awesome-iso"
+                expected_folder="https://sourceforge.net/projects/manjaro-awesome-iso/files/Releases/testing-nvidia-stack/"
+                ;;
+              xfce)
+                expected_project="manjaro-xfce-respin"
+                expected_folder="https://sourceforge.net/projects/manjaro-xfce-respin/files/Releases/testing-nvidia-stack/"
+                ;;
+            esac
+
+            [ "$family" = "modern" ] || { echo "HIBA: $ed workflow_family=$family"; exit 1; }
+            [ "$tag" = "$EXPECTED_RELEASE_TAG" ] || { echo "HIBA: $ed release_tag=$tag != $EXPECTED_RELEASE_TAG"; exit 1; }
+            [ "$slug" = "testing-nvidia-stack" ] || { echo "HIBA: $ed stack_slug=$slug"; exit 1; }
+            [ "$sf_project" = "$expected_project" ] || { echo "HIBA: $ed sourceforge_project='$sf_project' (várt: '$expected_project')"; exit 1; }
+            [ "$folder_url" = "$expected_folder" ] || { echo "HIBA: $ed sourceforge_folder_url='$folder_url' (várt: '$expected_folder')"; exit 1; }
+            [ "$arch_id" = "manjaro-${ed}-respin-testing-nvidia-stack" ] || { echo "HIBA: $ed archive_identifier='$arch_id'"; exit 1; }
+            [ "$sf_out" = "success" ] || { echo "HIBA: $ed sourceforge_upload_outcome=$sf_out"; exit 1; }
+            [ "$ia_out" = "success" ] || { echo "HIBA: $ed internet_archive_upload_outcome=$ia_out"; exit 1; }
+            [ -n "$iso" ] && [ -n "$folder_url" ] && [ -n "$ia_url" ] || {
+              echo "HIBA: $ed hiányzó kötelező mező (iso/url)"
+              exit 1
+            }
+          done
+
+          echo "Minden manifest validálva (${#EXPECTED_EDITIONS[@]} db: ${EXPECTED_EDITIONS[*]})."
+
+          # FONTOS: az eredeti sorrendet (awesome, xfce, gnome) KELL használni,
+          # mert a Pabbly/Facebook sablon POZÍCIÓ alapján rendeli a címkéket
+          # az adatokhoz. Ha ezt megváltoztatod, felcserélődnek a nevek!
+          ORIGINAL_ORDER=(awesome xfce gnome)
+          MANIFEST_FILES=()
+          for ed in "${ORIGINAL_ORDER[@]}"; do
+            for sel in "${EXPECTED_EDITIONS[@]}"; do
+              if [ "$sel" = "$ed" ]; then
+                MANIFEST_FILES+=("$MANIFEST_DIR/${ed}.json")
+                break
+              fi
+            done
+          done
+
+          EDITIONS_JSON=$(jq -s '[.[] | {
+            edition: .edition,
+            iso_filename: .iso_filename,
+            sourceforge_project: .sourceforge_project,
+            sourceforge_folder_url: .sourceforge_folder_url,
+            archive_identifier: .archive_identifier,
+            archive_item_url: .archive_item_url,
+            sourceforge_upload_outcome: .sourceforge_upload_outcome,
+            internet_archive_upload_outcome: .internet_archive_upload_outcome
+          }]' "${MANIFEST_FILES[@]}")
+
+          EVENT_ID="modern:${EXPECTED_RELEASE_TAG}:${GITHUB_RUN_ID}"
+
+          jq -n \
+            --arg schema_version "1" \
+            --arg event_type "iso_release_published" \
+            --arg event_id "$EVENT_ID" \
+            --arg workflow_family "modern" \
+            --arg workflow_name "Modern" \
+            --arg release_tag "$EXPECTED_RELEASE_TAG" \
+            --arg stack_slug "$STACK_SLUG" \
+            --arg version "$VERSION_SUFFIX" \
+            --arg kernel "$KERNEL" \
+            --arg manjaro_branch "testing" \
+            --arg profile_branch "$ISO_PROFILES_BRANCH" \
+            --argjson edition_count "$EXPECTED_EDITION_COUNT" \
+            --argjson editions "$EDITIONS_JSON" \
+            '{
+              schema_version: ($schema_version|tonumber),
+              event_type: $event_type,
+              event_id: $event_id,
+              workflow_family: $workflow_family,
+              workflow_name: $workflow_name,
+              release_tag: $release_tag,
+              stack_slug: $stack_slug,
+              version: $version,
+              kernel: $kernel,
+              manjaro_branch: $manjaro_branch,
+              profile_branch: $profile_branch,
+              edition_count: $edition_count,
+              editions: $editions
+            }' > /tmp/aggregate-payload.json
+
+          echo "Aggregát payload:"
+          cat /tmp/aggregate-payload.json
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to Pabbly (single webhook)
+        if: steps.validate-manifests.outputs.publish == 'true'
+        env:
+          PABBLY_WEBHOOK_URL: ${{ secrets.PABBLY_WEBHOOK_URL_MODERN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PABBLY_WEBHOOK_URL:-}" ]; then
+            echo "HIBA: PABBLY_WEBHOOK_URL secret nincs beállítva"
+            exit 1
+          fi
+
+          HTTP_CODE=$(curl --silent --show-error --max-time 30 \
+            --output /tmp/pabbly-response.txt \
+            --write-out "%{http_code}" \
+            -X POST \
+            -H "Content-Type: application/json" \
+            --data @/tmp/aggregate-payload.json \
+            "$PABBLY_WEBHOOK_URL" || true)
+
+          if [ -z "$HTTP_CODE" ] || [ "$HTTP_CODE" = "000" ] || [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "HIBA: Pabbly webhook HTTP: ${HTTP_CODE:-<nincs>}"
+            echo "Válasz törzse:"
+            cat /tmp/pabbly-response.txt 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "Pabbly webhook sikeres: HTTP $HTTP_CODE"
+          cat /tmp/pabbly-response.txt 2>/dev/null || true
