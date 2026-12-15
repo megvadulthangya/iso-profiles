@@ -56,7 +56,7 @@
 # smb_workgroup="Manjaro"
 
 ## default system shell is bash
-## '/etc/defaults/useradd': " "
+## '/etc/default/useradd': " "
 ## userShell              : "/bin/zsh"
 ## empty value will not be used
 # user_shell=" "
