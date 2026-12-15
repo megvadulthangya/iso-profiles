@@ -781,23 +781,49 @@ jobs:
             exit 0
           fi
 
-          RELEASE_API="repos/${GITHUB_REPOSITORY}/releases/tags/${FALLBACK_TAG}"
+          # The REST endpoint /releases/tags/{tag} returns published releases
+          # only. Draft releases must be discovered through the releases list
+          # endpoint, which includes drafts for users with push access.
+          RELEASES_API="repos/${GITHUB_REPOSITORY}/releases?per_page=100"
           RELEASE_ID=""
           RELEASE_JSON=""
-          for attempt in $(seq 1 60); do
-            RELEASE_JSON="$(gh api "$RELEASE_API" 2>/dev/null || true)"
-            if [ -n "$RELEASE_JSON" ]; then
-              RELEASE_ID="$(jq -r '.id // empty' <<< "$RELEASE_JSON")"
-              if [ -n "$RELEASE_ID" ]; then
-                break
+          for attempt in $(seq 1 12); do
+            RELEASES_JSON="$(gh api \
+              -H 'Accept: application/vnd.github+json' \
+              -H 'Cache-Control: no-cache' \
+              "$RELEASES_API" 2>/dev/null || true)"
+
+            if jq -e 'type == "array"' <<< "$RELEASES_JSON" >/dev/null 2>&1; then
+              MATCHING_RELEASES="$(jq --arg title "$RELEASE_TITLE" \
+                '[.[] | select(.draft == true and .name == $title)]' \
+                <<< "$RELEASES_JSON")"
+              MATCH_COUNT="$(jq 'length' <<< "$MATCHING_RELEASES")"
+
+              if [ "$MATCH_COUNT" -eq 1 ]; then
+                RELEASE_JSON="$(jq '.[0]' <<< "$MATCHING_RELEASES")"
+                RELEASE_ID="$(jq -r '.id // empty' <<< "$RELEASE_JSON")"
+                if [ -n "$RELEASE_ID" ]; then
+                  break
+                fi
+              elif [ "$MATCH_COUNT" -gt 1 ]; then
+                echo "HIBA: Több Draft Release is ugyanazzal a címmel található: $RELEASE_TITLE"
+                jq -r '.[] | "ID: \(.id) | created: \(.created_at) | URL: \(.html_url)"' <<< "$MATCHING_RELEASES"
+                exit 1
               fi
             fi
-            echo "Waiting for the shared Draft Release to become visible ($attempt/60)..."
+
+            echo "Waiting for the matching Draft Release in the releases list ($attempt/12)..."
             sleep 5
           done
 
           if [ -z "$RELEASE_ID" ]; then
-            echo "HIBA: A GitHub fallback státusz szerint elkészült, de a Draft Release nem található."
+            echo "HIBA: A GitHub fallback státusz szerint elkészült, de a Draft Release nem található a jogosult releases listában."
+            if [ -n "${RELEASES_JSON:-}" ] && jq -e 'type == "array"' <<< "$RELEASES_JSON" >/dev/null 2>&1; then
+              echo "Draft releases visible to this token:"
+              jq -r '.[] | select(.draft == true) | "ID: \(.id) | name: \(.name // "") | tag: \(.tag_name // "")"' <<< "$RELEASES_JSON"
+            else
+              echo "A GitHub API nem adott vissza értelmezhető release-listát."
+            fi
             exit 1
           fi
 
