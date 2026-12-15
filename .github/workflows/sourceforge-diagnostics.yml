@@ -1,0 +1,150 @@
+
+name: SourceForge SSH diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_sftp_auth:
+        description: "Run a read-only SFTP authentication test"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Diagnose SourceForge connectivity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Show runner and DNS information
+        shell: bash
+        run: |
+          set +e
+          echo "=== Runner ==="
+          date -u
+          ssh -V 2>&1
+
+          for host in frs.sourceforge.net shell.sourceforge.net web.sourceforge.net; do
+            echo
+            echo "=== DNS: $host ==="
+            getent ahostsv4 "$host" | awk '{print $1}' | sort -u
+            rc=${PIPESTATUS[0]}
+            if [ "$rc" -ne 0 ]; then
+              echo "DNS lookup failed: $host"
+            fi
+          done
+
+      - name: Test TCP port 22
+        shell: bash
+        run: |
+          set +e
+          for host in frs.sourceforge.net shell.sourceforge.net web.sourceforge.net; do
+            echo
+            echo "=== TCP $host:22 ==="
+
+            timeout 10 bash -c \
+              'exec 3<>/dev/tcp/$1/22' _ "$host" 2>&1
+
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "RESULT: TCP port 22 reachable"
+            else
+              echo "RESULT: TCP connection failed (exit $rc)"
+            fi
+          done
+
+      - name: Probe SSH banner and host keys
+        shell: bash
+        run: |
+          set +e
+          for host in frs.sourceforge.net shell.sourceforge.net web.sourceforge.net; do
+            echo
+            echo "=== SSH host-key probe: $host ==="
+
+            key_file="$(mktemp)"
+            error_file="$(mktemp)"
+
+            timeout 15 ssh-keyscan -T 8 -p 22 -H "$host" \
+              >"$key_file" 2>"$error_file"
+            rc=$?
+
+            if [ -s "$key_file" ]; then
+              echo "RESULT: SSH host key received (exit $rc)"
+              ssh-keygen -lf "$key_file" 2>&1
+            else
+              echo "RESULT: No SSH host key received (exit $rc)"
+            fi
+
+            if [ -s "$error_file" ]; then
+              echo "--- Diagnostics ---"
+              tail -n 20 "$error_file"
+            fi
+
+            rm -f "$key_file" "$error_file"
+          done
+
+      - name: Read-only SFTP authentication test
+        if: ${{ inputs.test_sftp_auth }}
+        shell: bash
+        env:
+          SF_USER: ${{ secrets.SF_USERNAME }}
+          SF_KEY: ${{ secrets.SF_SSH_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SF_USER:-}" ]; then
+            echo "ERROR: SF_USERNAME is empty or unavailable."
+            exit 1
+          fi
+
+          if [ -z "${SF_KEY:-}" ]; then
+            echo "ERROR: SF_SSH_KEY is empty or unavailable."
+            exit 1
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SF_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          unset SF_KEY
+
+          batch_file="$(mktemp)"
+          log_file="$(mktemp)"
+
+          # Only read the current remote directory.
+          printf 'pwd\nquit\n' > "$batch_file"
+
+          echo "=== SFTP test: $SF_USER@frs.sourceforge.net ==="
+
+          set +e
+          timeout 30 sftp -vvv \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=no \
+            -i ~/.ssh/id_ed25519 \
+            -b "$batch_file" \
+            "$SF_USER@frs.sourceforge.net" \
+            >"$log_file" 2>&1
+
+          rc=$?
+          set -e
+
+          echo "--- Relevant SSH/SFTP diagnostics ---"
+
+          grep -E \
+            'Connecting to|Connection established|Remote protocol version|kex: algorithm|Server host key|Authenticating to|Offering public key|Server accepts key|Authenticated to|Permission denied|Connection closed|subsystem request failed|Exit status|sftp>' \
+            "$log_file" | tail -n 100 || true
+
+          echo
+          if [ "$rc" -eq 0 ]; then
+            echo "RESULT: Read-only SFTP test succeeded."
+          else
+            echo "RESULT: Read-only SFTP test failed (exit $rc)."
+          fi
+
+          rm -f "$batch_file" "$log_file"
+          exit "$rc"
