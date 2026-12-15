@@ -442,19 +442,80 @@ jobs:
           echo "archive_name=$ARCHIVE_NAME" >> "$GITHUB_OUTPUT"
           echo "readme_name=$README_GITHUB" >> "$GITHUB_OUTPUT"
 
-      - name: Upload GitHub fallback files as workflow artifact
+      # Upload the fallback package directly to the GitHub Release.
+      # No ISO, ZIP volume, checksum, or edition README is stored as an
+      # Actions workflow artifact.
+      - name: Upload GitHub fallback assets to draft Release
+        id: upload-github-fallback
         if: steps.upload-sourceforge.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: github-fallback-${{ matrix.edition }}
-          path: |
-            release/*.iso.z[0-9][0-9]
-            release/*.iso.zip
-            release/*.iso.sha*
-            release/README-*.md
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          ISO_DIR: ${{ steps.prepare-release-dir.outputs.iso_dir }}
+          ISO_FILENAME: ${{ steps.prepare-release-dir.outputs.iso_filename }}
+          ARCHIVE_NAME: ${{ steps.prepare-github-fallback.outputs.archive_name }}
+          README_NAME: ${{ steps.prepare-github-fallback.outputs.readme_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FALLBACK_TAG="manjaro-respin-fallback-${RELEASE_TAG}-${GITHUB_RUN_ID}"
+          RELEASE_TITLE="Manjaro Nordic Respin — SourceForge fallback (${RELEASE_TAG})"
+
+          # Matrix jobs may reach this step at the same time. The first job
+          # creates the draft; the others reuse it after it becomes visible.
+          if ! gh release view "$FALLBACK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$FALLBACK_TAG" \
+              --draft \
+              --title "$RELEASE_TITLE" \
+              --target "$GITHUB_SHA" \
+              --notes "Preparing the SourceForge fallback release. This draft will be published after all selected editions finish." \
+              --repo "$GITHUB_REPOSITORY" || true
+          fi
+
+          RELEASE_READY=false
+          for attempt in $(seq 1 20); do
+            if gh release view "$FALLBACK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              RELEASE_READY=true
+              break
+            fi
+            echo "Waiting for the shared draft Release to become available ($attempt/20)..."
+            sleep 2
+          done
+
+          if [ "$RELEASE_READY" != "true" ]; then
+            echo "HIBA: A közös GitHub Draft Release nem érhető el."
+            exit 1
+          fi
+
+          shopt -s nullglob
+          CORE_ASSETS=(
+            "$ISO_DIR"/"$ISO_FILENAME".z[0-9]*
+            "$ISO_DIR"/"$ARCHIVE_NAME"
+            "$ISO_DIR"/"$ISO_FILENAME".sha256
+          )
+          README_PATH="$ISO_DIR/$README_NAME"
+
+          if [ ${#CORE_ASSETS[@]} -lt 2 ] || [ ! -s "$README_PATH" ]; then
+            echo "HIBA: Hiányos GitHub fallback csomag."
+            printf 'Talált fájlok: %s\n' "${CORE_ASSETS[@]}"
+            [ -s "$README_PATH" ] || echo "Hiányzó README: $README_PATH"
+            exit 1
+          fi
+
+          echo "Uploading ${#CORE_ASSETS[@]} archive/checksum assets directly to GitHub Release: $FALLBACK_TAG"
+          printf '  %s\n' "${CORE_ASSETS[@]}"
+
+          # Upload the archive volumes and checksum first. The edition README
+          # is uploaded separately as the completion marker, only after every
+          # core asset upload has succeeded.
+          gh release upload "$FALLBACK_TAG" "${CORE_ASSETS[@]}" \
+            --clobber \
+            --repo "$GITHUB_REPOSITORY"
+
+          gh release upload "$FALLBACK_TAG" "$README_PATH" \
+            --clobber \
+            --repo "$GITHUB_REPOSITORY"
 
       # Internet Archive failure is tolerated only when SourceForge failed
       # and the GitHub fallback is available. If SourceForge succeeded but IA
@@ -524,7 +585,10 @@ jobs:
 
           cat "$OUT_FILE"
 
-      - name: Upload manifest artifact
+      # This small JSON file is only internal metadata used by publish-social
+      # to build the existing Pabbly payload. ISO/ZIP/README fallback files
+      # are uploaded directly to GitHub Releases above, never as Actions artifacts.
+      - name: Upload internal Pabbly manifest (JSON only)
         if: steps.upload-sourceforge.outcome == 'success' && steps.upload-internet-archive.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
@@ -533,77 +597,109 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # This single job runs after all selected editions have finished. It collects
-  # only the editions whose SourceForge upload failed, then creates one Release.
+  # The matrix jobs upload fallback files directly to one shared Draft Release.
+  # This final job adds the bilingual instructions and publishes that Release.
   publish-github-fallback:
     runs-on: ubuntu-latest
     needs: [prepare-release, prepare-matrix, build-release]
-    if: ${{ always() && needs.prepare-release.result == 'success' && needs.build-release.result != 'cancelled' }}
+    if: ${{ always() && needs.prepare-release.result == 'success' }}
     permissions:
       contents: write
       actions: read
     steps:
-      - name: Detect GitHub fallback artifacts
-        id: detect-fallback-artifacts
+      - name: Finalize and publish GitHub fallback Release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          COUNT="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
-            --jq '[.artifacts[] | select(.name | startswith("github-fallback-"))] | length')"
-          echo "Fallback artifacts found: $COUNT"
-          if [ "$COUNT" -gt 0 ]; then
-            echo "has_artifacts=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_artifacts=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download GitHub fallback artifacts
-        id: download-fallback
-        if: steps.detect-fallback-artifacts.outputs.has_artifacts == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          pattern: github-fallback-*
-          path: /tmp/github-fallback-assets
-          merge-multiple: true
-
-      - name: Prepare bilingual GitHub Release description
-        id: prepare-fallback-release
-        if: always() && steps.download-fallback.outcome != 'failure'
-        env:
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
-          EXPECTED_EDITIONS: ${{ needs.prepare-matrix.outputs.editions_csv }}
+          BUILD_RESULT: ${{ needs.build-release.result }}
         shell: bash
         run: |
           set -euo pipefail
-          ASSET_DIR="/tmp/github-fallback-assets"
-          mkdir -p "$ASSET_DIR"
-          NOTES_FILE="/tmp/github-fallback-release-notes.md"
-          echo "has_assets=false" >> "$GITHUB_OUTPUT"
 
-          README_FILES=()
-          for LABEL in Awesome XFCE GNOME; do
-            README_NAME="README-${LABEL}.md"
-            if [ -f "$ASSET_DIR/$README_NAME" ]; then
-              README_FILES+=("$README_NAME")
-            fi
-          done
-          if [ ${#README_FILES[@]} -eq 0 ]; then
-            echo "No edition encountered a SourceForge upload failure. No GitHub Release is needed."
+          FALLBACK_TAG="manjaro-respin-fallback-${RELEASE_TAG}-${GITHUB_RUN_ID}"
+          RELEASE_TITLE="Manjaro Nordic Respin — SourceForge fallback (${RELEASE_TAG})"
+          RELEASE_API="repos/${GITHUB_REPOSITORY}/releases/tags/${FALLBACK_TAG}"
+
+          RELEASE_JSON="$(gh api "$RELEASE_API" 2>/dev/null || true)"
+          if [ -z "$RELEASE_JSON" ]; then
+            echo "No fallback Draft Release was created; all SourceForge uploads may have succeeded."
             exit 0
           fi
 
+          RELEASE_ID="$(jq -r '.id' <<< "$RELEASE_JSON")"
+          ASSET_COUNT="$(jq '.assets | length' <<< "$RELEASE_JSON")"
+          echo "Draft Release: $FALLBACK_TAG"
+          echo "Uploaded Release assets: $ASSET_COUNT"
+
+          # Do not publish a partial fallback if the workflow was cancelled.
+          if [ "$BUILD_RESULT" = "cancelled" ]; then
+            echo "Workflow was cancelled; removing the unpublished fallback draft."
+            gh release delete "$FALLBACK_TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+
+          if [ "$ASSET_COUNT" -eq 0 ]; then
+            echo "No fallback assets were uploaded. Removing the empty draft Release."
+            gh release delete "$FALLBACK_TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+
+          mapfile -t ASSET_NAMES < <(jq -r '.assets[].name' <<< "$RELEASE_JSON" | sort)
+
+          # A README is uploaded only after the edition's ZIP volumes and hash
+          # have all uploaded successfully. It therefore acts as that edition's
+          # completion marker. Remove partial assets from editions without one.
+          for EDITION in awesome xfce gnome; do
+            case "$EDITION" in
+              awesome) LABEL="Awesome" ;;
+              xfce)    LABEL="XFCE" ;;
+              gnome)   LABEL="GNOME" ;;
+            esac
+            README_NAME="README-${LABEL}.md"
+            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
+              echo "No completed README marker for $EDITION; removing any partial assets."
+              for ASSET in "${ASSET_NAMES[@]}"; do
+                if [[ "$ASSET" == "manjaro-${EDITION}-respin-"* ]]; then
+                  gh release delete-asset "$FALLBACK_TAG" "$ASSET" --yes --repo "$GITHUB_REPOSITORY"
+                fi
+              done
+            fi
+          done
+
+          # Refresh the asset list after incomplete edition cleanup.
+          RELEASE_JSON="$(gh api "$RELEASE_API")"
+          ASSET_COUNT="$(jq '.assets | length' <<< "$RELEASE_JSON")"
+          if [ "$ASSET_COUNT" -eq 0 ]; then
+            echo "No complete fallback editions remain. Removing the empty draft Release."
+            gh release delete "$FALLBACK_TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+
+          mapfile -t ASSET_NAMES < <(jq -r '.assets[].name' <<< "$RELEASE_JSON" | sort)
+          README_FILES=()
+          for LABEL in Awesome XFCE GNOME; do
+            README_NAME="README-${LABEL}.md"
+            if printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
+              README_FILES+=("$README_NAME")
+            fi
+          done
+
+          if [ ${#README_FILES[@]} -eq 0 ]; then
+            echo "HIBA: A Draft Release nem tartalmaz befejezett editiont. A Release draft marad, nem publikáljuk."
+            exit 1
+          fi
+
+          NOTES_FILE="$(mktemp)"
           cat > "$NOTES_FILE" <<'NOTES'
           # Manjaro Nordic Respin — GitHub fallback release
 
           ## 🇬🇧 English
 
-          This is an automatic fallback release. It contains only the desktop editions whose SourceForge upload failed. Internet Archive publication is handled independently; check the corresponding archive item for its publication status.
+          This is an automatic fallback release. It contains only the desktop editions whose SourceForge upload failed. The original, complete ISO files were uploaded unchanged to Internet Archive whenever that service was available. Check the corresponding archive item for its publication status.
 
           ### Included editions and files
 
-          Download **all archive parts** for the edition you need, together with its SHA-256 file and its edition-specific README. The README filename identifies the matching desktop edition.
+          Download **every archive part** for the edition you need, together with its SHA-256 file and edition-specific README. The README filename identifies the matching desktop edition.
 
           NOTES
 
@@ -611,26 +707,42 @@ jobs:
             LABEL="${README_NAME#README-}"
             LABEL="${LABEL%.md}"
             EDITION="${LABEL,,}"
-            SHA_FILE="$(find "$ASSET_DIR" -maxdepth 1 -type f -name "*-${EDITION}-*.iso.sha*" -printf '%f\n' | head -n 1)"
+
+            SHA_FILE=""
+            for ASSET in "${ASSET_NAMES[@]}"; do
+              if [[ "$ASSET" == "manjaro-${EDITION}-respin-"*.iso.sha256 ]]; then
+                SHA_FILE="$ASSET"
+                break
+              fi
+            done
+
             if [ -z "$SHA_FILE" ]; then
-              echo "HIBA: Nem található SHA fájl ehhez: $README_NAME"
+              echo "HIBA: Nem található SHA-256 fájl ehhez: $README_NAME"
               exit 1
             fi
+
             ISO_FILENAME="${SHA_FILE%.sha256}"
             ARCHIVE_NAME="${ISO_FILENAME}.zip"
+            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$ARCHIVE_NAME"; then
+              echo "HIBA: Hiányzik a darabolt ZIP utolsó kötete: $ARCHIVE_NAME"
+              exit 1
+            fi
+            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$SHA_FILE"; then
+              echo "HIBA: Hiányzik az ISO SHA-256 fájlja: $SHA_FILE"
+              exit 1
+            fi
 
             {
               printf '\n### %s\n\n' "$LABEL"
-              printf '%s\n' "- README: \`$README_NAME\`"
+              printf '%s\n' "- Edition guide: \`$README_NAME\`"
               printf '%s\n' "- Split ZIP archive: \`$ARCHIVE_NAME\`"
-              printf '%s\n' "- ISO checksum: \`$SHA_FILE\`"
-              printf '%s\n' "- Archive volumes:"
-              shopt -s nullglob
-              VOLUMES=("$ASSET_DIR/${ISO_FILENAME}.z"[0-9][0-9] "$ASSET_DIR/$ARCHIVE_NAME")
-              for volume in "${VOLUMES[@]}"; do
-                printf '  - `%s`\n' "$(basename "$volume")"
+              printf '%s\n' "- Original ISO checksum: \`$SHA_FILE\`"
+              printf '%s\n' "- Download all archive volumes:"
+              for ASSET in "${ASSET_NAMES[@]}"; do
+                if [[ "$ASSET" == "$ISO_FILENAME".z* ]] || [ "$ASSET" = "$ARCHIVE_NAME" ]; then
+                  printf '  - `%s`\n' "$ASSET"
+                fi
               done
-              shopt -u nullglob
             } >> "$NOTES_FILE"
           done
 
@@ -638,20 +750,21 @@ jobs:
 
           ### Windows — 7-Zip
 
-          1. Download every volume for the chosen edition and keep them in the same folder.
-          2. Install [7-Zip](https://www.7-zip.org/), right-click the final `.zip` file, then choose **7-Zip → Extract Here** (or **Extract to...**).
-          3. Do not open an individual `.z01`/`.z02` volume. Open the final `.zip` file.
-          4. Verify the extracted ISO with the PowerShell command in the matching edition README.
+          1. Download every archive volume for the chosen edition and keep all parts in the same folder.
+          2. Install [7-Zip](https://www.7-zip.org/).
+          3. Right-click the final `.zip` file and choose **7-Zip → Extract Here** (or **Extract to...**).
+          4. Do not open an individual `.z01`/`.z02` volume. Start extraction from the final `.zip` file.
+          5. Verify the extracted ISO with the PowerShell command in the matching edition README.
 
           ### Linux — 7-Zip
 
-          Keep all volumes in one folder, open a terminal there, and run `7zz x "<ISO filename>.zip"` (use `7z` instead if that is the executable name provided by your distribution). The matching edition README contains the exact archive name and SHA-256 verification command.
+          Keep all archive volumes in one folder, open a terminal there, and run `7zz x "<ISO filename>.zip"` (use `7z` instead if that is the executable name provided by your distribution). The matching edition README contains the exact archive name and SHA-256 verification command.
 
           ---
 
           ## 🇭🇺 Magyar útmutató
 
-          Ez egy automatikus tartalék kiadás. Kizárólag azok az asztali kiadások szerepelnek benne, amelyek SourceForge-feltöltése sikertelen volt. Az Internet Archive-ra történő publikálás ettől független; annak eredményét az adott archívum eleménél ellenőrizd.
+          Ez egy automatikus tartalék kiadás. Kizárólag azok az asztali kiadások szerepelnek benne, amelyek SourceForge-feltöltése sikertelen volt. Az eredeti, teljes ISO változatlanul kerül fel az Internet Archive-ra, amennyiben az a szolgáltatás elérhető. A feltöltés állapotát az adott archívum eleménél ellenőrizd.
 
           ### A kiadásokhoz tartozó fájlok
 
@@ -660,9 +773,10 @@ jobs:
           ### Windows — 7-Zip
 
           1. Töltsd le a kiválasztott kiadás összes archívumrészét, és tartsd őket ugyanabban a mappában.
-          2. Telepítsd a [7-Zip](https://www.7-zip.org/) programot, kattints jobb gombbal az utolsó `.zip` fájlra, majd válaszd a **7-Zip → Extract Here (Kicsomagolás ide)** lehetőséget.
-          3. Ne külön a `.z01` vagy `.z02` fájlt nyisd meg, hanem az utolsó `.zip` fájlt.
-          4. Az ISO ellenőrzéséhez használd a megfelelő kiadás README-jében található PowerShell-parancsot.
+          2. Telepítsd a [7-Zip](https://www.7-zip.org/) programot.
+          3. Kattints jobb gombbal az utolsó `.zip` fájlra, majd válaszd a **7-Zip → Extract Here (Kicsomagolás ide)** vagy az **Extract to...** lehetőséget.
+          4. Ne külön a `.z01` vagy `.z02` fájlt nyisd meg, hanem az utolsó `.zip` fájlt.
+          5. Az ISO ellenőrzéséhez használd a megfelelő kiadás README-jében található PowerShell-parancsot.
 
           ### Linux — 7-Zip
 
@@ -671,38 +785,11 @@ jobs:
           **Fontos:** az ISO csak a GitHub Release méretkorlátja miatt kerül többkötetes ZIP-be. A SourceForge-ra és az Internet Archive-ra az eredeti, teljes ISO kerül feltöltésre.
           NOTES
 
-          echo "has_assets=true" >> "$GITHUB_OUTPUT"
-          echo "release_notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
-          echo "fallback_editions=${README_FILES[*]}"
-          cat "$NOTES_FILE"
-
-      - name: Create GitHub fallback Release
-        if: steps.prepare-fallback-release.outputs.has_assets == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          ASSET_DIR="/tmp/github-fallback-assets"
-          NOTES_FILE="${{ steps.prepare-fallback-release.outputs.release_notes_file }}"
-          FALLBACK_TAG="manjaro-respin-fallback-${RELEASE_TAG}-${GITHUB_RUN_ID}"
-          RELEASE_TITLE="Manjaro Nordic Respin — SourceForge fallback (${RELEASE_TAG})"
-
-          mapfile -d '' -t ASSETS < <(find "$ASSET_DIR" -maxdepth 1 -type f -print0 | sort -z)
-          if [ ${#ASSETS[@]} -eq 0 ]; then
-            echo "HIBA: Nincsenek feltölthető GitHub Release assetek."
-            exit 1
-          fi
-
-          echo "GitHub Release tag: $FALLBACK_TAG"
-          echo "Assets to upload: ${#ASSETS[@]}"
-          printf '  %s\n' "${ASSETS[@]}"
-
-          gh release create "$FALLBACK_TAG" "${ASSETS[@]}" \
+          gh release edit "$FALLBACK_TAG" \
             --title "$RELEASE_TITLE" \
-            --target "$GITHUB_SHA" \
-            --notes-file "$NOTES_FILE"
+            --notes-file "$NOTES_FILE" \
+            --draft=false \
+            --repo "$GITHUB_REPOSITORY"
 
           echo "GitHub fallback Release published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${FALLBACK_TAG}"
 
