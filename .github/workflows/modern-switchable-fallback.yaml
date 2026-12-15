@@ -175,7 +175,6 @@ jobs:
           echo "README generálva: $README_PATH"
           echo "iso_dir=$RELEASE_DIR" >> "$GITHUB_OUTPUT"
           echo "iso_filename=$ISO_FILENAME" >> "$GITHUB_OUTPUT"
-
       # SourceForge is the primary destination. A failure here must not stop
       # the Internet Archive upload or the GitHub fallback preparation.
       - name: Upload to SourceForge
@@ -327,10 +326,9 @@ jobs:
 
           echo "=== Original ISO checksum ==="
           sha256sum -c "$SHA_FILE"
-
           ARCHIVE_NAME="$ISO_FILENAME.zip"
           echo "Creating split ZIP archive: $ARCHIVE_NAME"
-          zip -0 -s 1900m "$ARCHIVE_NAME" "$ISO_FILENAME"
+          zip -0 -s 2000m "$ARCHIVE_NAME" "$ISO_FILENAME"
 
           echo "=== Checking GitHub Release asset sizes ==="
           shopt -s nullglob
@@ -599,13 +597,15 @@ jobs:
 
   # The matrix jobs upload fallback files directly to one shared Draft Release.
   # This final job adds the bilingual instructions and publishes that Release.
+  # Finalize the one shared fallback Draft Release after every matrix job ends.
+  # Release assets are read from the dedicated assets endpoint, not from the
+  # potentially stale .assets field embedded in the Release object.
   publish-github-fallback:
     runs-on: ubuntu-latest
     needs: [prepare-release, prepare-matrix, build-release]
-    if: ${{ always() && needs.prepare-release.result == 'success' }}
+    if: ${{ always() && needs.prepare-release.result == 'success' && needs.prepare-matrix.result == 'success' }}
     permissions:
       contents: write
-      actions: read
     steps:
       - name: Finalize and publish GitHub fallback Release
         env:
@@ -626,68 +626,169 @@ jobs:
             exit 0
           fi
 
-          RELEASE_ID="$(jq -r '.id' <<< "$RELEASE_JSON")"
-          ASSET_COUNT="$(jq '.assets | length' <<< "$RELEASE_JSON")"
+          RELEASE_ID="$(jq -er '.id // empty' <<< "$RELEASE_JSON")"
+          ASSET_API="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100"
           echo "Draft Release: $FALLBACK_TAG"
-          echo "Uploaded Release assets: $ASSET_COUNT"
+          echo "Release ID: $RELEASE_ID"
 
-          # Do not publish a partial fallback if the workflow was cancelled.
+          # The Release object can briefly report assets=[] after successful
+          # uploads. Always query the dedicated asset endpoint and retry.
+          fetch_release_assets() {
+            local response
+            response="$(gh api \
+              -H 'Accept: application/vnd.github+json' \
+              -H 'Cache-Control: no-cache' \
+              "$ASSET_API" 2>/dev/null)" || return 1
+            jq -e 'type == "array"' <<< "$response" >/dev/null 2>&1 || return 1
+            printf '%s\n' "$response"
+          }
+
+          refresh_release_assets() {
+            local attempt current_signature previous_signature="" stable_count=0
+            for attempt in $(seq 1 12); do
+              if ASSETS_JSON="$(fetch_release_assets)"; then
+                ASSET_COUNT="$(jq 'length' <<< "$ASSETS_JSON")"
+                if [ "$ASSET_COUNT" -gt 0 ]; then
+                  current_signature="$(jq -r '.[].name' <<< "$ASSETS_JSON" | sort | sha256sum | cut -d' ' -f1)"
+                  if [ "$current_signature" = "$previous_signature" ]; then
+                    stable_count=$((stable_count + 1))
+                  else
+                    stable_count=1
+                    previous_signature="$current_signature"
+                  fi
+                  if [ "$stable_count" -ge 3 ]; then
+                    echo "Stable Release asset list visible: $ASSET_COUNT assets"
+                    return 0
+                  fi
+                fi
+              fi
+              echo "Waiting for GitHub Release assets to become visible ($attempt/12)..."
+              sleep 5
+            done
+            return 1
+          }
+
+          if ! refresh_release_assets; then
+            echo "HIBA: A GitHub API 12 próbálkozás után sem mutat Release asseteket."
+            echo "A Draft Release-t és az esetlegesen feltöltött fájlokat érintetlenül hagyjuk."
+            exit 1
+          fi
+
+          # Do not destroy uploaded files if the build was cancelled.
           if [ "$BUILD_RESULT" = "cancelled" ]; then
-            echo "Workflow was cancelled; removing the unpublished fallback draft."
-            gh release delete "$FALLBACK_TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
-            exit 0
+            echo "Workflow was cancelled. The Draft Release is retained for inspection/recovery."
+            exit 1
           fi
 
-          if [ "$ASSET_COUNT" -eq 0 ]; then
-            echo "No fallback assets were uploaded. Removing the empty draft Release."
-            gh release delete "$FALLBACK_TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
-            exit 0
-          fi
+          mapfile -t ASSET_NAMES < <(jq -r '.[].name' <<< "$ASSETS_JSON" | sort)
+          COMPLETE_READMES=()
+          INCOMPLETE_EDITIONS=()
 
-          mapfile -t ASSET_NAMES < <(jq -r '.assets[].name' <<< "$RELEASE_JSON" | sort)
-
-          # A README is uploaded only after the edition's ZIP volumes and hash
-          # have all uploaded successfully. It therefore acts as that edition's
-          # completion marker. Remove partial assets from editions without one.
+          # A per-edition README is uploaded last and acts as the completion
+          # marker. Also verify the checksum, final ZIP volume, and at least
+          # one numbered .zNN volume before treating an edition as complete.
           for EDITION in awesome xfce gnome; do
             case "$EDITION" in
               awesome) LABEL="Awesome" ;;
               xfce)    LABEL="XFCE" ;;
               gnome)   LABEL="GNOME" ;;
             esac
+
             README_NAME="README-${LABEL}.md"
             if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
-              echo "No completed README marker for $EDITION; removing any partial assets."
-              for ASSET in "${ASSET_NAMES[@]}"; do
-                if [[ "$ASSET" == "manjaro-${EDITION}-respin-"* ]]; then
-                  gh release delete-asset "$FALLBACK_TAG" "$ASSET" --yes --repo "$GITHUB_REPOSITORY"
-                fi
-              done
+              echo "No completion README for $EDITION."
+              if printf '%s\n' "${ASSET_NAMES[@]}" | grep -q "^manjaro-${EDITION}-respin-"; then
+                INCOMPLETE_EDITIONS+=("$EDITION")
+              fi
+              continue
             fi
+
+            SHA_FILE=""
+            for ASSET in "${ASSET_NAMES[@]}"; do
+              if [[ "$ASSET" == "manjaro-${EDITION}-respin-"*.iso.sha256 ]]; then
+                SHA_FILE="$ASSET"
+                break
+              fi
+            done
+
+            if [ -z "$SHA_FILE" ]; then
+              echo "Incomplete $EDITION package: missing ISO SHA-256 file."
+              INCOMPLETE_EDITIONS+=("$EDITION")
+              continue
+            fi
+
+            ISO_FILENAME="${SHA_FILE%.sha256}"
+            ARCHIVE_NAME="${ISO_FILENAME}.zip"
+            ZIP_VOLUME_COUNT=0
+            for ASSET in "${ASSET_NAMES[@]}"; do
+              if [[ "$ASSET" == "$ISO_FILENAME".z[0-9][0-9] ]]; then
+                ZIP_VOLUME_COUNT=$((ZIP_VOLUME_COUNT + 1))
+              fi
+            done
+
+            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$ARCHIVE_NAME" || [ "$ZIP_VOLUME_COUNT" -eq 0 ]; then
+              echo "Incomplete $EDITION package: missing final ZIP or numbered ZIP volumes."
+              INCOMPLETE_EDITIONS+=("$EDITION")
+              continue
+            fi
+
+            COMPLETE_READMES+=("$README_NAME")
+            echo "Complete fallback package detected: $LABEL"
           done
 
-          # Refresh the asset list after incomplete edition cleanup.
-          RELEASE_JSON="$(gh api "$RELEASE_API")"
-          ASSET_COUNT="$(jq '.assets | length' <<< "$RELEASE_JSON")"
-          if [ "$ASSET_COUNT" -eq 0 ]; then
-            echo "No complete fallback editions remain. Removing the empty draft Release."
-            gh release delete "$FALLBACK_TAG" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY"
-            exit 0
-          fi
-
-          mapfile -t ASSET_NAMES < <(jq -r '.assets[].name' <<< "$RELEASE_JSON" | sort)
-          README_FILES=()
-          for LABEL in Awesome XFCE GNOME; do
-            README_NAME="README-${LABEL}.md"
-            if printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
-              README_FILES+=("$README_NAME")
-            fi
-          done
-
-          if [ ${#README_FILES[@]} -eq 0 ]; then
-            echo "HIBA: A Draft Release nem tartalmaz befejezett editiont. A Release draft marad, nem publikáljuk."
+          if [ ${#COMPLETE_READMES[@]} -eq 0 ]; then
+            echo "HIBA: Nincs teljes fallback edition. A Draft Release-t és minden assetet megtartjuk."
             exit 1
           fi
+
+          # Remove only clearly incomplete edition assets. Use their asset IDs
+          # from the dedicated endpoint; never delete the whole Release/tag.
+          for EDITION in "${INCOMPLETE_EDITIONS[@]}"; do
+            echo "Removing incomplete fallback assets for $EDITION."
+            PREFIX="manjaro-${EDITION}-respin-"
+            while IFS=$'\t' read -r ASSET_ID ASSET_NAME; do
+              [ -n "$ASSET_ID" ] || continue
+              gh api --method DELETE \
+                "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets/${ASSET_ID}"
+              echo "Removed incomplete asset: $ASSET_NAME"
+            done < <(jq -r --arg prefix "$PREFIX" \
+              '.[] | select(.name | startswith($prefix)) | [.id, .name] | @tsv' \
+              <<< "$ASSETS_JSON")
+
+            README_NAME=""
+            case "$EDITION" in
+              awesome) README_NAME="README-Awesome.md" ;;
+              xfce)    README_NAME="README-XFCE.md" ;;
+              gnome)   README_NAME="README-GNOME.md" ;;
+            esac
+            README_ID="$(jq -r --arg name "$README_NAME" '.[] | select(.name == $name) | .id' <<< "$ASSETS_JSON" | head -n 1)"
+            if [ -n "$README_ID" ]; then
+              gh api --method DELETE \
+                "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets/${README_ID}"
+              echo "Removed incomplete marker: $README_NAME"
+            fi
+          done
+
+          # Re-read after cleanup and retry. A failed/empty API response must
+          # never be interpreted as permission to delete the Draft Release.
+          if [ ${#INCOMPLETE_EDITIONS[@]} -gt 0 ]; then
+            if ! refresh_release_assets; then
+              echo "HIBA: A Release assetlista nem frissíthető a részleges csomagok törlése után. A draft megmarad."
+              exit 1
+            fi
+            mapfile -t ASSET_NAMES < <(jq -r '.[].name' <<< "$ASSETS_JSON" | sort)
+          fi
+
+          # Re-validate each edition that will be included in the public notes.
+          README_FILES=()
+          for README_NAME in "${COMPLETE_READMES[@]}"; do
+            if printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
+              README_FILES+=("$README_NAME")
+            else
+              echo "HIBA: Eltűnt a completion README: $README_NAME"
+              exit 1
+            fi
+          done
 
           NOTES_FILE="$(mktemp)"
           cat > "$NOTES_FILE" <<'NOTES'
@@ -727,10 +828,6 @@ jobs:
               echo "HIBA: Hiányzik a darabolt ZIP utolsó kötete: $ARCHIVE_NAME"
               exit 1
             fi
-            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$SHA_FILE"; then
-              echo "HIBA: Hiányzik az ISO SHA-256 fájlja: $SHA_FILE"
-              exit 1
-            fi
 
             {
               printf '\n### %s\n\n' "$LABEL"
@@ -739,7 +836,7 @@ jobs:
               printf '%s\n' "- Original ISO checksum: \`$SHA_FILE\`"
               printf '%s\n' "- Download all archive volumes:"
               for ASSET in "${ASSET_NAMES[@]}"; do
-                if [[ "$ASSET" == "$ISO_FILENAME".z* ]] || [ "$ASSET" = "$ARCHIVE_NAME" ]; then
+                if [[ "$ASSET" == "$ISO_FILENAME".z[0-9][0-9] ]] || [ "$ASSET" = "$ARCHIVE_NAME" ]; then
                   printf '  - `%s`\n' "$ASSET"
                 fi
               done
