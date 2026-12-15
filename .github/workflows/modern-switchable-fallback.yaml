@@ -221,84 +221,12 @@ jobs:
             "$RELEASE_DIR"/*.iso "$RELEASE_DIR"/*.sha* "$RELEASE_DIR"/README.md \
             "$SF_USER@frs.sourceforge.net:$REMOTE_TARGET/"
 
-      - name: Prune SourceForge – keep only 2 latest releases
-        id: prune-sourceforge
-        if: steps.upload-sourceforge.outcome == 'success'
-        continue-on-error: true
-        env:
-          SF_USER: ${{ secrets.SF_USERNAME }}
-          SF_KEY: ${{ secrets.SF_SSH_KEY }}
-          SF_PROJECT: ${{ matrix.sf_project }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SF_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          unset SF_KEY
-          ssh-keyscan -H frs.sourceforge.net shell.sourceforge.net web.sourceforge.net >> ~/.ssh/known_hosts
-
-          BASE_REMOTE="/home/frs/project/$SF_PROJECT"
-          STACK_REMOTE="$BASE_REMOTE/Releases/$STACK_SLUG"
-
-          sftp_run() {
-            sftp -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -i ~/.ssh/id_ed25519 -b "$1" "$SF_USER@frs.sourceforge.net"
-          }
-
-          sftp_ls_names() {
-            local tmp_batch
-            tmp_batch="$(mktemp)"
-            printf 'ls -1 %s\n' "$1" > "$tmp_batch"
-            sftp_run "$tmp_batch" 2>&1 | sed 's/^sftp> //' | grep -vE '^(Connected to |Fetching |Can.t |No such file|not found|Failure$)' | awk -F'/' 'NF{print $NF}' | sed '/^$/d' || true
-            rm -f "$tmp_batch"
-          }
-
-          mapfile -t TAGS < <(sftp_ls_names "$STACK_REMOTE" | grep -E '^[0-9]{12}$' | sort)
-          TAG_COUNT=${#TAGS[@]}
-          if [ "$TAG_COUNT" -le 2 ]; then
-            exit 0
-          fi
-
-          mapfile -t DELETE_TAGS < <(printf '%s\n' "${TAGS[@]}" | head -n -2)
-          for old_tag in "${DELETE_TAGS[@]}"; do
-            mapfile -t SCOPES < <(sftp_ls_names "$STACK_REMOTE/$old_tag" | sort)
-            BATCH_DEL="$(mktemp)"
-            for scope in "${SCOPES[@]}"; do
-              mapfile -t FILES < <(sftp_ls_names "$STACK_REMOTE/$old_tag/$scope" || true)
-              for f in "${FILES[@]}"; do
-                printf '%s\n' "-rm $STACK_REMOTE/$old_tag/$scope/$f" >> "$BATCH_DEL"
-              done
-              printf '%s\n' "-rmdir $STACK_REMOTE/$old_tag/$scope" >> "$BATCH_DEL"
-            done
-            printf '%s\n' "-rmdir $STACK_REMOTE/$old_tag" >> "$BATCH_DEL"
-            sftp_run "$BATCH_DEL" || true
-            rm -f "$BATCH_DEL"
-          done
-
-      # This remains a single, un-split ISO upload. continue-on-error lets the
-      # GitHub fallback run even when Internet Archive is unavailable.
-      - name: Upload to Internet Archive
-        id: upload-internet-archive
-        if: success()
-        continue-on-error: true
-        uses: nick2bad4u/internet-archive-upload@1cdb640f1bd8b06c29ef86a7d323d8c2e51eda89
-        with:
-          access-key: ${{ secrets.IA_ACCESS_KEY }}
-          secret-key: ${{ secrets.IA_SECRET_KEY }}
-          identifier: manjaro-${{ matrix.edition }}-respin-${{ env.STACK_SLUG }}
-          files: ${{ steps.prepare-release-dir.outputs.iso_dir }}
-          title: "Manjaro ${{ matrix.edition }} Respin - Nordic Themed"
-          creator: "megvadulthangya"
-          date: ${{ needs.prepare-release.outputs.release_tag }}
-          language: "eng"
-          description: "Custom Manjaro Linux ${{ matrix.edition }} respin with a unified Nordic theme. Based on the Manjaro Testing branch. NVIDIA drivers (Debian-based patchset for 390), BTRFS filesystem, Timeshift snapshots. Version: ${{ env.VERSION_SUFFIX }}. Kernel: ${{ env.KERNEL }}."
-          subject: "Linux; Manjaro; ${{ matrix.edition }}; Nordic; Respin"
-
       # Only the GitHub fallback gets a multi-volume ZIP. The original ISO
       # remains untouched for SourceForge and Internet Archive.
       - name: Prepare GitHub fallback package
         id: prepare-github-fallback
         if: steps.upload-sourceforge.outcome == 'failure'
+        continue-on-error: true
         env:
           EDITION: ${{ matrix.edition }}
           ISO_DIR: ${{ steps.prepare-release-dir.outputs.iso_dir }}
@@ -445,7 +373,8 @@ jobs:
       # Actions workflow artifact.
       - name: Upload GitHub fallback assets to draft Release
         id: upload-github-fallback
-        if: steps.upload-sourceforge.outcome == 'failure'
+        if: steps.upload-sourceforge.outcome == 'failure' && steps.prepare-github-fallback.outcome == 'success'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
@@ -515,9 +444,143 @@ jobs:
             --clobber \
             --repo "$GITHUB_REPOSITORY"
 
+
+      # This small marker is uploaded as soon as SourceForge and the GitHub
+      # fallback attempt are known. The Release finalizer polls these markers,
+      # so it does not have to wait for the (potentially very slow) IA upload.
+      - name: Prepare per-edition release status marker
+        id: prepare-release-status
+        if: always()
+        env:
+          EDITION: ${{ matrix.edition }}
+          BUILD_OUTCOME: ${{ steps.image-build-upload.outcome }}
+          PREP_OUTCOME: ${{ steps.prepare-release-dir.outcome }}
+          SF_OUTCOME: ${{ steps.upload-sourceforge.outcome }}
+          GH_OUTCOME: ${{ steps.upload-github-fallback.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-status
+
+          if [ "$BUILD_OUTCOME" != "success" ] || [ "$PREP_OUTCOME" != "success" ]; then
+            STATUS_NAME="build-failure"
+          elif [ "$SF_OUTCOME" = "success" ] && [ "$GH_OUTCOME" = "skipped" ]; then
+            STATUS_NAME="sf-success"
+          elif [ "$SF_OUTCOME" = "failure" ] && [ "$GH_OUTCOME" = "success" ]; then
+            STATUS_NAME="sf-failure-gh-success"
+          elif [ "$SF_OUTCOME" = "failure" ]; then
+            STATUS_NAME="sf-failure-gh-failure"
+          else
+            STATUS_NAME="unexpected"
+          fi
+
+          echo "status_name=$STATUS_NAME" >> "$GITHUB_OUTPUT"
+          jq -n \
+            --arg edition "$EDITION" \
+            --arg build "$BUILD_OUTCOME" \
+            --arg prepare "$PREP_OUTCOME" \
+            --arg sourceforge "$SF_OUTCOME" \
+            --arg github_fallback "$GH_OUTCOME" \
+            --arg status "$STATUS_NAME" \
+            '{edition: $edition, build: $build, prepare: $prepare, sourceforge: $sourceforge, github_fallback: $github_fallback, status: $status}' \
+            > "/tmp/release-status/${EDITION}.json"
+          cat "/tmp/release-status/${EDITION}.json"
+
+      - name: Upload per-edition release status marker
+        if: always() && steps.prepare-release-status.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-status-${{ matrix.edition }}-${{ steps.prepare-release-status.outputs.status_name }}
+          path: /tmp/release-status/${{ matrix.edition }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Prune SourceForge – keep only 2 latest releases
+        id: prune-sourceforge
+        if: steps.upload-sourceforge.outcome == 'success'
+        continue-on-error: true
+        env:
+          SF_USER: ${{ secrets.SF_USERNAME }}
+          SF_KEY: ${{ secrets.SF_SSH_KEY }}
+          SF_PROJECT: ${{ matrix.sf_project }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SF_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          unset SF_KEY
+          ssh-keyscan -H frs.sourceforge.net shell.sourceforge.net web.sourceforge.net >> ~/.ssh/known_hosts
+
+          BASE_REMOTE="/home/frs/project/$SF_PROJECT"
+          STACK_REMOTE="$BASE_REMOTE/Releases/$STACK_SLUG"
+
+          sftp_run() {
+            sftp -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -i ~/.ssh/id_ed25519 -b "$1" "$SF_USER@frs.sourceforge.net"
+          }
+
+          sftp_ls_names() {
+            local tmp_batch
+            tmp_batch="$(mktemp)"
+            printf 'ls -1 %s\n' "$1" > "$tmp_batch"
+            sftp_run "$tmp_batch" 2>&1 | sed 's/^sftp> //' | grep -vE '^(Connected to |Fetching |Can.t |No such file|not found|Failure$)' | awk -F'/' 'NF{print $NF}' | sed '/^$/d' || true
+            rm -f "$tmp_batch"
+          }
+
+          mapfile -t TAGS < <(sftp_ls_names "$STACK_REMOTE" | grep -E '^[0-9]{12}$' | sort)
+          TAG_COUNT=${#TAGS[@]}
+          if [ "$TAG_COUNT" -le 2 ]; then
+            exit 0
+          fi
+
+          mapfile -t DELETE_TAGS < <(printf '%s\n' "${TAGS[@]}" | head -n -2)
+          for old_tag in "${DELETE_TAGS[@]}"; do
+            mapfile -t SCOPES < <(sftp_ls_names "$STACK_REMOTE/$old_tag" | sort)
+            BATCH_DEL="$(mktemp)"
+            for scope in "${SCOPES[@]}"; do
+              mapfile -t FILES < <(sftp_ls_names "$STACK_REMOTE/$old_tag/$scope" || true)
+              for f in "${FILES[@]}"; do
+                printf '%s\n' "-rm $STACK_REMOTE/$old_tag/$scope/$f" >> "$BATCH_DEL"
+              done
+              printf '%s\n' "-rmdir $STACK_REMOTE/$old_tag/$scope" >> "$BATCH_DEL"
+            done
+            printf '%s\n' "-rmdir $STACK_REMOTE/$old_tag" >> "$BATCH_DEL"
+            sftp_run "$BATCH_DEL" || true
+            rm -f "$BATCH_DEL"
+          done
+
+      # This remains a single, un-split ISO upload. GitHub fallback handling
+      # has already completed before this potentially slow final destination.
+      - name: Upload to Internet Archive
+        id: upload-internet-archive
+        if: success()
+        continue-on-error: true
+        uses: nick2bad4u/internet-archive-upload@1cdb640f1bd8b06c29ef86a7d323d8c2e51eda89
+        with:
+          access-key: ${{ secrets.IA_ACCESS_KEY }}
+          secret-key: ${{ secrets.IA_SECRET_KEY }}
+          identifier: manjaro-${{ matrix.edition }}-respin-${{ env.STACK_SLUG }}
+          files: ${{ steps.prepare-release-dir.outputs.iso_dir }}
+          title: "Manjaro ${{ matrix.edition }} Respin - Nordic Themed"
+          creator: "megvadulthangya"
+          date: ${{ needs.prepare-release.outputs.release_tag }}
+          language: "eng"
+          description: "Custom Manjaro Linux ${{ matrix.edition }} respin with a unified Nordic theme. Based on the Manjaro Testing branch. NVIDIA drivers (Debian-based patchset for 390), BTRFS filesystem, Timeshift snapshots. Version: ${{ env.VERSION_SUFFIX }}. Kernel: ${{ env.KERNEL }}."
+          subject: "Linux; Manjaro; ${{ matrix.edition }}; Nordic; Respin"
+
+
       # Internet Archive failure is tolerated only when SourceForge failed
       # and the GitHub fallback is available. If SourceForge succeeded but IA
       # failed, mark the edition as failed and do not create a GitHub fallback.
+      - name: Fail when SourceForge failed and GitHub fallback was not uploaded
+        if: steps.upload-sourceforge.outcome == 'failure' && steps.upload-github-fallback.outcome != 'success'
+        shell: bash
+        run: |
+          echo "ERROR: SourceForge upload failed and the GitHub fallback package was not uploaded."
+          echo "The Internet Archive upload was still attempted independently."
+          exit 1
+
       - name: Fail when SourceForge succeeded but Internet Archive failed
         if: steps.upload-sourceforge.outcome == 'success' && steps.upload-internet-archive.outcome == 'failure'
         shell: bash
@@ -595,44 +658,150 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The matrix jobs upload fallback files directly to one shared Draft Release.
-  # This final job adds the bilingual instructions and publishes that Release.
-  # Finalize the one shared fallback Draft Release after every matrix job ends.
-  # Release assets are read from the dedicated assets endpoint, not from the
-  # potentially stale .assets field embedded in the Release object.
+  # Finalize the GitHub fallback as soon as every selected edition has
+  # completed its SourceForge + GitHub fallback decision. This deliberately
+  # does not depend on build-release, because that matrix job continues with
+  # the potentially slow Internet Archive upload after publishing its marker.
   publish-github-fallback:
     runs-on: ubuntu-latest
-    needs: [prepare-release, prepare-matrix, build-release]
+    timeout-minutes: 360
+    needs: [prepare-release, prepare-matrix]
     if: ${{ always() && needs.prepare-release.result == 'success' && needs.prepare-matrix.result == 'success' }}
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Finalize and publish GitHub fallback Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
-          BUILD_RESULT: ${{ needs.build-release.result }}
+          EXPECTED_EDITIONS_CSV: ${{ needs.prepare-matrix.outputs.editions_csv }}
+          EXPECTED_EDITION_COUNT: ${{ needs.prepare-matrix.outputs.edition_count }}
         shell: bash
         run: |
           set -euo pipefail
 
-          FALLBACK_TAG="${RELEASE_TAG}"
-          RELEASE_TITLE="${RELEASE_TAG}"
-          RELEASE_API="repos/${GITHUB_REPOSITORY}/releases/tags/${FALLBACK_TAG}"
+          FALLBACK_TAG="$RELEASE_TAG"
+          RELEASE_TITLE="$RELEASE_TAG"
+          ARTIFACTS_API="repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100"
 
-          RELEASE_JSON="$(gh api "$RELEASE_API" 2>/dev/null || true)"
-          if [ -z "$RELEASE_JSON" ]; then
-            echo "No fallback Draft Release was created; all SourceForge uploads may have succeeded."
+          echo "Waiting for SourceForge/GitHub status markers for: $EXPECTED_EDITIONS_CSV"
+          STATUS_NAMES=()
+          STATUS_READY=false
+          IFS=',' read -ra EXPECTED_EDITIONS <<< "$EXPECTED_EDITIONS_CSV"
+          if [ "${#EXPECTED_EDITIONS[@]}" -ne "$EXPECTED_EDITION_COUNT" ]; then
+            echo "HIBA: A matrix edition lista és a várt darabszám eltér."
+            echo "Lista: ${#EXPECTED_EDITIONS[@]}, várt: $EXPECTED_EDITION_COUNT"
+            exit 1
+          fi
+
+          # The build may take a long time before it reaches SourceForge.
+          # Poll the small status artifacts, not the matrix job completion.
+          for attempt in $(seq 1 720); do
+            if ! ARTIFACTS_JSON="$(gh api "$ARTIFACTS_API" 2>/dev/null)"; then
+              echo "The Actions artifact API is temporarily unavailable ($attempt/720)."
+              sleep 30
+              continue
+            fi
+            ALL_READY=true
+            STATUS_NAMES=()
+            for EDITION in "${EXPECTED_EDITIONS[@]}"; do
+              MATCHES="$(jq -r --arg prefix "release-status-${EDITION}-" \
+                '.artifacts[]? | select(.name | startswith($prefix)) | .name' \
+                <<< "$ARTIFACTS_JSON")"
+              MATCH_COUNT="$(printf '%s\n' "$MATCHES" | sed '/^$/d' | wc -l)"
+
+              if [ "$MATCH_COUNT" -eq 0 ]; then
+                echo "Waiting for release status marker: $EDITION ($attempt/720)"
+                ALL_READY=false
+                continue
+              fi
+              if [ "$MATCH_COUNT" -ne 1 ]; then
+                echo "HIBA: Több státusz-artifact érkezett ehhez az editionhöz: $EDITION"
+                printf '%s\n' "$MATCHES"
+                exit 1
+              fi
+              STATUS_NAMES+=("$MATCHES")
+            done
+
+            if [ "$ALL_READY" = "true" ]; then
+              STATUS_READY=true
+              break
+            fi
+            sleep 30
+          done
+
+          if [ "$STATUS_READY" != "true" ]; then
+            echo "HIBA: Nem érkezett meg minden edition státusz-artifactja a workflow időkorlátján belül."
+            exit 1
+          fi
+
+          FALLBACK_EDITIONS=()
+          FALLBACK_FAILURES=()
+          BUILD_FAILURES=()
+          for EDITION in "${EXPECTED_EDITIONS[@]}"; do
+            STATUS_NAME="$(printf '%s\n' "${STATUS_NAMES[@]}" | grep -E "^release-status-${EDITION}-" | head -n 1)"
+            STATUS_SUFFIX="${STATUS_NAME#release-status-${EDITION}-}"
+            case "$STATUS_SUFFIX" in
+              sf-success)
+                echo "SourceForge upload succeeded; no GitHub fallback is needed: $EDITION"
+                ;;
+              sf-failure-gh-success)
+                FALLBACK_EDITIONS+=("$EDITION")
+                echo "GitHub fallback upload completed: $EDITION"
+                ;;
+              sf-failure-gh-failure)
+                FALLBACK_FAILURES+=("$EDITION")
+                echo "HIBA: SourceForge and GitHub fallback uploads failed: $EDITION"
+                ;;
+              build-failure)
+                BUILD_FAILURES+=("$EDITION")
+                echo "HIBA: ISO build or release-directory preparation failed: $EDITION"
+                ;;
+              unexpected)
+                echo "HIBA: Unexpected status combination for $EDITION: $STATUS_NAME"
+                exit 1
+                ;;
+              *)
+                echo "HIBA: Ismeretlen release státusz-artifact: $STATUS_NAME"
+                exit 1
+                ;;
+            esac
+          done
+
+          if [ ${#FALLBACK_EDITIONS[@]} -eq 0 ]; then
+            echo "No GitHub fallback is required; all selected SourceForge uploads succeeded."
+            if [ ${#FALLBACK_FAILURES[@]} -gt 0 ] || [ ${#BUILD_FAILURES[@]} -gt 0 ]; then
+              [ ${#FALLBACK_FAILURES[@]} -eq 0 ] || echo "Fallback upload failures: ${FALLBACK_FAILURES[*]}"
+              [ ${#BUILD_FAILURES[@]} -eq 0 ] || echo "Build failures: ${BUILD_FAILURES[*]}"
+              exit 1
+            fi
             exit 0
           fi
 
-          RELEASE_ID="$(jq -er '.id // empty' <<< "$RELEASE_JSON")"
-          ASSET_API="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100"
-          echo "Draft Release: $FALLBACK_TAG"
-          echo "Release ID: $RELEASE_ID"
+          RELEASE_API="repos/${GITHUB_REPOSITORY}/releases/tags/${FALLBACK_TAG}"
+          RELEASE_ID=""
+          RELEASE_JSON=""
+          for attempt in $(seq 1 60); do
+            RELEASE_JSON="$(gh api "$RELEASE_API" 2>/dev/null || true)"
+            if [ -n "$RELEASE_JSON" ]; then
+              RELEASE_ID="$(jq -r '.id // empty' <<< "$RELEASE_JSON")"
+              if [ -n "$RELEASE_ID" ]; then
+                break
+              fi
+            fi
+            echo "Waiting for the shared Draft Release to become visible ($attempt/60)..."
+            sleep 5
+          done
 
-          # The Release object can briefly report assets=[] after successful
-          # uploads. Always query the dedicated asset endpoint and retry.
+          if [ -z "$RELEASE_ID" ]; then
+            echo "HIBA: A GitHub fallback státusz szerint elkészült, de a Draft Release nem található."
+            exit 1
+          fi
+
+          ASSET_API="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100"
+          echo "Draft Release: $FALLBACK_TAG (ID: $RELEASE_ID)"
+
           fetch_release_assets() {
             local response
             response="$(gh api \
@@ -643,160 +812,89 @@ jobs:
             printf '%s\n' "$response"
           }
 
-          refresh_release_assets() {
-            local attempt current_signature previous_signature="" stable_count=0
-            for attempt in $(seq 1 12); do
-              if ASSETS_JSON="$(fetch_release_assets)"; then
-                ASSET_COUNT="$(jq 'length' <<< "$ASSETS_JSON")"
-                if [ "$ASSET_COUNT" -gt 0 ]; then
-                  current_signature="$(jq -r '.[].name' <<< "$ASSETS_JSON" | sort | sha256sum | cut -d' ' -f1)"
-                  if [ "$current_signature" = "$previous_signature" ]; then
-                    stable_count=$((stable_count + 1))
-                  else
-                    stable_count=1
-                    previous_signature="$current_signature"
-                  fi
-                  if [ "$stable_count" -ge 3 ]; then
-                    echo "Stable Release asset list visible: $ASSET_COUNT assets"
-                    return 0
-                  fi
-                fi
+          validate_fallback_assets() {
+            local edition label readme sha_file iso_filename archive_name volume_count asset
+            mapfile -t ASSET_NAMES < <(jq -r '.[].name' <<< "$ASSETS_JSON" | sort)
+
+            for edition in "${FALLBACK_EDITIONS[@]}"; do
+              case "$edition" in
+                awesome) label="Awesome" ;;
+                xfce) label="XFCE" ;;
+                gnome) label="GNOME" ;;
+                *) echo "HIBA: Ismeretlen fallback edition: $edition"; return 1 ;;
+              esac
+
+              readme="README-${label}.md"
+              if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$readme"; then
+                echo "Waiting for completion README: $readme"
+                return 1
               fi
-              echo "Waiting for GitHub Release assets to become visible ($attempt/12)..."
-              sleep 5
+
+              mapfile -t SHA_FILES < <(printf '%s\n' "${ASSET_NAMES[@]}" | grep -E "^manjaro-${edition}-respin-.*\.iso\.sha256$" || true)
+              if [ "${#SHA_FILES[@]}" -ne 1 ]; then
+                echo "Waiting for exactly one ISO checksum for $edition (found ${#SHA_FILES[@]})."
+                return 1
+              fi
+              sha_file="${SHA_FILES[0]}"
+              iso_filename="${sha_file%.sha256}"
+              archive_name="${iso_filename}.zip"
+              if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$archive_name"; then
+                echo "Waiting for final ZIP volume: $archive_name"
+                return 1
+              fi
+
+              volume_count=0
+              for asset in "${ASSET_NAMES[@]}"; do
+                if [[ "$asset" == "$iso_filename".z[0-9][0-9] ]]; then
+                  volume_count=$((volume_count + 1))
+                fi
+              done
+              if [ "$volume_count" -eq 0 ]; then
+                echo "Waiting for numbered ZIP volumes for $edition."
+                return 1
+              fi
+              echo "Complete fallback package detected: $label ($volume_count split volume(s))"
             done
-            return 1
+            return 0
           }
 
-          if ! refresh_release_assets; then
-            echo "HIBA: A GitHub API 12 próbálkozás után sem mutat Release asseteket."
-            echo "A Draft Release-t és az esetlegesen feltöltött fájlokat érintetlenül hagyjuk."
-            exit 1
-          fi
+          ASSETS_READY=false
+          PREVIOUS_SIGNATURE=""
+          STABLE_COUNT=0
+          for attempt in $(seq 1 60); do
+            if ASSETS_JSON="$(fetch_release_assets)"; then
+              if validate_fallback_assets; then
+                CURRENT_SIGNATURE="$(jq -r '.[].name' <<< "$ASSETS_JSON" | sort | sha256sum | cut -d' ' -f1)"
+                if [ "$CURRENT_SIGNATURE" = "$PREVIOUS_SIGNATURE" ]; then
+                  STABLE_COUNT=$((STABLE_COUNT + 1))
+                else
+                  STABLE_COUNT=1
+                  PREVIOUS_SIGNATURE="$CURRENT_SIGNATURE"
+                fi
+                if [ "$STABLE_COUNT" -ge 3 ]; then
+                  ASSETS_READY=true
+                  break
+                fi
+              fi
+            fi
+            echo "Waiting for the complete GitHub fallback asset list ($attempt/60)..."
+            sleep 5
+          done
 
-          # Do not destroy uploaded files if the build was cancelled.
-          if [ "$BUILD_RESULT" = "cancelled" ]; then
-            echo "Workflow was cancelled. The Draft Release is retained for inspection/recovery."
+          if [ "$ASSETS_READY" != "true" ]; then
+            echo "HIBA: A GitHub Release nem tartalmazza az összes várt fallback fájlt."
+            echo "A Draft Release-t és az esetleges asseteket érintetlenül hagyjuk."
             exit 1
           fi
 
           mapfile -t ASSET_NAMES < <(jq -r '.[].name' <<< "$ASSETS_JSON" | sort)
-          COMPLETE_READMES=()
-          INCOMPLETE_EDITIONS=()
-
-          # A per-edition README is uploaded last and acts as the completion
-          # marker. Also verify the checksum, final ZIP volume, and at least
-          # one numbered .zNN volume before treating an edition as complete.
-          for EDITION in awesome xfce gnome; do
-            case "$EDITION" in
-              awesome) LABEL="Awesome" ;;
-              xfce)    LABEL="XFCE" ;;
-              gnome)   LABEL="GNOME" ;;
-            esac
-
-            README_NAME="README-${LABEL}.md"
-            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
-              echo "No completion README for $EDITION."
-              if printf '%s\n' "${ASSET_NAMES[@]}" | grep -q "^manjaro-${EDITION}-respin-"; then
-                INCOMPLETE_EDITIONS+=("$EDITION")
-              fi
-              continue
-            fi
-
-            SHA_FILE=""
-            for ASSET in "${ASSET_NAMES[@]}"; do
-              if [[ "$ASSET" == "manjaro-${EDITION}-respin-"*.iso.sha256 ]]; then
-                SHA_FILE="$ASSET"
-                break
-              fi
-            done
-
-            if [ -z "$SHA_FILE" ]; then
-              echo "Incomplete $EDITION package: missing ISO SHA-256 file."
-              INCOMPLETE_EDITIONS+=("$EDITION")
-              continue
-            fi
-
-            ISO_FILENAME="${SHA_FILE%.sha256}"
-            ARCHIVE_NAME="${ISO_FILENAME}.zip"
-            ZIP_VOLUME_COUNT=0
-            for ASSET in "${ASSET_NAMES[@]}"; do
-              if [[ "$ASSET" == "$ISO_FILENAME".z[0-9][0-9] ]]; then
-                ZIP_VOLUME_COUNT=$((ZIP_VOLUME_COUNT + 1))
-              fi
-            done
-
-            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$ARCHIVE_NAME" || [ "$ZIP_VOLUME_COUNT" -eq 0 ]; then
-              echo "Incomplete $EDITION package: missing final ZIP or numbered ZIP volumes."
-              INCOMPLETE_EDITIONS+=("$EDITION")
-              continue
-            fi
-
-            COMPLETE_READMES+=("$README_NAME")
-            echo "Complete fallback package detected: $LABEL"
-          done
-
-          if [ ${#COMPLETE_READMES[@]} -eq 0 ]; then
-            echo "HIBA: Nincs teljes fallback edition. A Draft Release-t és minden assetet megtartjuk."
-            exit 1
-          fi
-
-          # Remove only clearly incomplete edition assets. Use their asset IDs
-          # from the dedicated endpoint; never delete the whole Release/tag.
-          for EDITION in "${INCOMPLETE_EDITIONS[@]}"; do
-            echo "Removing incomplete fallback assets for $EDITION."
-            PREFIX="manjaro-${EDITION}-respin-"
-            while IFS=$'\t' read -r ASSET_ID ASSET_NAME; do
-              [ -n "$ASSET_ID" ] || continue
-              gh api --method DELETE \
-                "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets/${ASSET_ID}"
-              echo "Removed incomplete asset: $ASSET_NAME"
-            done < <(jq -r --arg prefix "$PREFIX" \
-              '.[] | select(.name | startswith($prefix)) | [.id, .name] | @tsv' \
-              <<< "$ASSETS_JSON")
-
-            README_NAME=""
-            case "$EDITION" in
-              awesome) README_NAME="README-Awesome.md" ;;
-              xfce)    README_NAME="README-XFCE.md" ;;
-              gnome)   README_NAME="README-GNOME.md" ;;
-            esac
-            README_ID="$(jq -r --arg name "$README_NAME" '.[] | select(.name == $name) | .id' <<< "$ASSETS_JSON" | head -n 1)"
-            if [ -n "$README_ID" ]; then
-              gh api --method DELETE \
-                "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets/${README_ID}"
-              echo "Removed incomplete marker: $README_NAME"
-            fi
-          done
-
-          # Re-read after cleanup and retry. A failed/empty API response must
-          # never be interpreted as permission to delete the Draft Release.
-          if [ ${#INCOMPLETE_EDITIONS[@]} -gt 0 ]; then
-            if ! refresh_release_assets; then
-              echo "HIBA: A Release assetlista nem frissíthető a részleges csomagok törlése után. A draft megmarad."
-              exit 1
-            fi
-            mapfile -t ASSET_NAMES < <(jq -r '.[].name' <<< "$ASSETS_JSON" | sort)
-          fi
-
-          # Re-validate each edition that will be included in the public notes.
-          README_FILES=()
-          for README_NAME in "${COMPLETE_READMES[@]}"; do
-            if printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$README_NAME"; then
-              README_FILES+=("$README_NAME")
-            else
-              echo "HIBA: Eltűnt a completion README: $README_NAME"
-              exit 1
-            fi
-          done
-
           NOTES_FILE="$(mktemp)"
           cat > "$NOTES_FILE" <<'NOTES'
           # Manjaro Nordic Respin — GitHub fallback release
 
           ## 🇬🇧 English
 
-          This is an automatic fallback release. It contains only the desktop editions whose SourceForge upload failed. The original, complete ISO files were uploaded unchanged to Internet Archive whenever that service was available. Check the corresponding archive item for its publication status.
+          This is an automatic fallback release. It contains only the desktop editions whose SourceForge upload failed. The original, complete ISO files are submitted unchanged to Internet Archive in a separate final upload step; availability there depends on the archive service.
 
           ### Included editions and files
 
@@ -804,34 +902,19 @@ jobs:
 
           NOTES
 
-          for README_NAME in "${README_FILES[@]}"; do
-            LABEL="${README_NAME#README-}"
-            LABEL="${LABEL%.md}"
-            EDITION="${LABEL,,}"
+          for EDITION in "${FALLBACK_EDITIONS[@]}"; do
+            case "$EDITION" in
+              awesome) LABEL="Awesome" ;;
+              xfce) LABEL="XFCE" ;;
+              gnome) LABEL="GNOME" ;;
+            esac
 
-            SHA_FILE=""
-            for ASSET in "${ASSET_NAMES[@]}"; do
-              if [[ "$ASSET" == "manjaro-${EDITION}-respin-"*.iso.sha256 ]]; then
-                SHA_FILE="$ASSET"
-                break
-              fi
-            done
-
-            if [ -z "$SHA_FILE" ]; then
-              echo "HIBA: Nem található SHA-256 fájl ehhez: $README_NAME"
-              exit 1
-            fi
-
+            SHA_FILE="$(printf '%s\n' "${ASSET_NAMES[@]}" | grep -E "^manjaro-${EDITION}-respin-.*\.iso\.sha256$" | head -n 1)"
             ISO_FILENAME="${SHA_FILE%.sha256}"
             ARCHIVE_NAME="${ISO_FILENAME}.zip"
-            if ! printf '%s\n' "${ASSET_NAMES[@]}" | grep -Fxq "$ARCHIVE_NAME"; then
-              echo "HIBA: Hiányzik a darabolt ZIP utolsó kötete: $ARCHIVE_NAME"
-              exit 1
-            fi
-
             {
               printf '\n### %s\n\n' "$LABEL"
-              printf '%s\n' "- Edition guide: \`$README_NAME\`"
+              printf '%s\n' "- Edition guide: \`README-${LABEL}.md\`"
               printf '%s\n' "- Split ZIP archive: \`$ARCHIVE_NAME\`"
               printf '%s\n' "- Original ISO checksum: \`$SHA_FILE\`"
               printf '%s\n' "- Download all archive volumes:"
@@ -861,7 +944,7 @@ jobs:
 
           ## 🇭🇺 Magyar útmutató
 
-          Ez egy automatikus tartalék kiadás. Kizárólag azok az asztali kiadások szerepelnek benne, amelyek SourceForge-feltöltése sikertelen volt. Az eredeti, teljes ISO változatlanul kerül fel az Internet Archive-ra, amennyiben az a szolgáltatás elérhető. A feltöltés állapotát az adott archívum eleménél ellenőrizd.
+          Ez egy automatikus tartalék kiadás. Kizárólag azok az asztali kiadások szerepelnek benne, amelyek SourceForge-feltöltése sikertelen volt. Az eredeti, teljes ISO változatlanul kerül feltöltésre az Internet Archive-ra egy külön, utolsó lépésben; annak elérhetősége az archívumszolgáltatástól függ.
 
           ### A kiadásokhoz tartozó fájlok
 
@@ -882,23 +965,30 @@ jobs:
           **Fontos:** az ISO csak a GitHub Release méretkorlátja miatt kerül többkötetes ZIP-be. A SourceForge-ra és az Internet Archive-ra az eredeti, teljes ISO kerül feltöltésre.
           NOTES
 
-          # Publish through the REST API directly. The previous run's
-          # `gh release edit` exited with code 4, so use an explicit HTTP
-          # request and report the actual API response if publication fails.
-          # The update also assigns the date-only tag at publication.
+          if [ ${#FALLBACK_FAILURES[@]} -gt 0 ] || [ ${#BUILD_FAILURES[@]} -gt 0 ]; then
+            {
+              if [ ${#FALLBACK_FAILURES[@]} -gt 0 ]; then
+                printf '\n\n### Fallback upload failures\n\n'
+                printf 'The following editions had a SourceForge upload failure and could not be uploaded to this GitHub fallback release: %s.\n' "${FALLBACK_FAILURES[*]}"
+                printf '\n### Sikertelen tartalék feltöltések\n\n'
+                printf 'A következő kiadások SourceForge-feltöltése és GitHub-tartalékfeltöltése is sikertelen volt: %s.\n' "${FALLBACK_FAILURES[*]}"
+              fi
+              if [ ${#BUILD_FAILURES[@]} -gt 0 ]; then
+                printf '\n\n### Build failures\n\n'
+                printf 'The following editions could not be built: %s.\n' "${BUILD_FAILURES[*]}"
+                printf '\n### Sikertelen buildek\n\n'
+                printf 'A következő kiadások ISO-buildje nem készült el: %s.\n' "${BUILD_FAILURES[*]}"
+              fi
+            } >> "$NOTES_FILE"
+          fi
+
           PUBLISH_PAYLOAD="$(mktemp)"
           jq -n \
             --arg tag_name "$RELEASE_TAG" \
             --arg name "$RELEASE_TITLE" \
             --rawfile body "$NOTES_FILE" \
-            '{
-              tag_name: $tag_name,
-              name: $name,
-              body: $body,
-              draft: false,
-              prerelease: false,
-              make_latest: "true"
-            }' > "$PUBLISH_PAYLOAD"
+            '{tag_name: $tag_name, name: $name, body: $body, draft: false, prerelease: false, make_latest: "true"}' \
+            > "$PUBLISH_PAYLOAD"
 
           PUBLISHED_RESPONSE="$(mktemp)"
           HTTP_CODE="$(curl --silent --show-error --max-time 60 \
@@ -931,6 +1021,12 @@ jobs:
           fi
 
           echo "GitHub fallback Release published: $PUBLISHED_URL"
+
+          if [ ${#FALLBACK_FAILURES[@]} -gt 0 ] || [ ${#BUILD_FAILURES[@]} -gt 0 ]; then
+            [ ${#FALLBACK_FAILURES[@]} -eq 0 ] || echo "HIBA: A fallback feltöltés sikertelen ezeknél: ${FALLBACK_FAILURES[*]}"
+            [ ${#BUILD_FAILURES[@]} -eq 0 ] || echo "HIBA: Az ISO-build sikertelen ezeknél: ${BUILD_FAILURES[*]}"
+            exit 1
+          fi
 
   publish-social:
     runs-on: ubuntu-latest
