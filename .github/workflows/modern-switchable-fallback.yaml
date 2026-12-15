@@ -457,8 +457,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          FALLBACK_TAG="manjaro-respin-fallback-${RELEASE_TAG}-${GITHUB_RUN_ID}"
-          RELEASE_TITLE="Manjaro Nordic Respin — SourceForge fallback (${RELEASE_TAG})"
+          FALLBACK_TAG="${RELEASE_TAG}"
+          RELEASE_TITLE="${RELEASE_TAG}"
 
           # Matrix jobs may reach this step at the same time. The first job
           # creates the draft; the others reuse it after it becomes visible.
@@ -616,8 +616,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          FALLBACK_TAG="manjaro-respin-fallback-${RELEASE_TAG}-${GITHUB_RUN_ID}"
-          RELEASE_TITLE="Manjaro Nordic Respin — SourceForge fallback (${RELEASE_TAG})"
+          FALLBACK_TAG="${RELEASE_TAG}"
+          RELEASE_TITLE="${RELEASE_TAG}"
           RELEASE_API="repos/${GITHUB_REPOSITORY}/releases/tags/${FALLBACK_TAG}"
 
           RELEASE_JSON="$(gh api "$RELEASE_API" 2>/dev/null || true)"
@@ -882,13 +882,55 @@ jobs:
           **Fontos:** az ISO csak a GitHub Release méretkorlátja miatt kerül többkötetes ZIP-be. A SourceForge-ra és az Internet Archive-ra az eredeti, teljes ISO kerül feltöltésre.
           NOTES
 
-          gh release edit "$FALLBACK_TAG" \
-            --title "$RELEASE_TITLE" \
-            --notes-file "$NOTES_FILE" \
-            --draft=false \
-            --repo "$GITHUB_REPOSITORY"
+          # Publish through the REST API directly. The previous run's
+          # `gh release edit` exited with code 4, so use an explicit HTTP
+          # request and report the actual API response if publication fails.
+          # The update also assigns the date-only tag at publication.
+          PUBLISH_PAYLOAD="$(mktemp)"
+          jq -n \
+            --arg tag_name "$RELEASE_TAG" \
+            --arg name "$RELEASE_TITLE" \
+            --rawfile body "$NOTES_FILE" \
+            '{
+              tag_name: $tag_name,
+              name: $name,
+              body: $body,
+              draft: false,
+              prerelease: false,
+              make_latest: "true"
+            }' > "$PUBLISH_PAYLOAD"
 
-          echo "GitHub fallback Release published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${FALLBACK_TAG}"
+          PUBLISHED_RESPONSE="$(mktemp)"
+          HTTP_CODE="$(curl --silent --show-error --max-time 60 \
+            --output "$PUBLISHED_RESPONSE" \
+            --write-out '%{http_code}' \
+            --request PATCH \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            --header "Content-Type: application/json" \
+            --data-binary "@$PUBLISH_PAYLOAD" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")"
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "HIBA: GitHub Release publikálás HTTP $HTTP_CODE válasszal meghiúsult."
+            echo "GitHub API response:"
+            cat "$PUBLISHED_RESPONSE"
+            exit 1
+          fi
+
+          PUBLISHED_JSON="$(cat "$PUBLISHED_RESPONSE")"
+          PUBLISHED_DRAFT="$(jq -r '.draft' <<< "$PUBLISHED_JSON")"
+          PUBLISHED_TAG="$(jq -r '.tag_name' <<< "$PUBLISHED_JSON")"
+          PUBLISHED_URL="$(jq -r '.html_url' <<< "$PUBLISHED_JSON")"
+
+          if [ "$PUBLISHED_DRAFT" != "false" ] || [ "$PUBLISHED_TAG" != "$RELEASE_TAG" ]; then
+            echo "HIBA: A GitHub API nem erősítette meg a Release publikálását."
+            echo "draft=$PUBLISHED_DRAFT tag=$PUBLISHED_TAG"
+            exit 1
+          fi
+
+          echo "GitHub fallback Release published: $PUBLISHED_URL"
 
   publish-social:
     runs-on: ubuntu-latest
