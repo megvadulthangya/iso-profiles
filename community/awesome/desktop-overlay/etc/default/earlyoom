@@ -1,0 +1,38 @@
+# Default settings for earlyoom. This file is sourced by /bin/sh from
+# /etc/init.d/earlyoom or by systemd from earlyoom.service.
+
+# Options to pass to earlyoom
+#EARLYOOM_ARGS="-r 3600 -n --avoid '(^|/)(init|systemd|Xorg|sshd)$'"
+
+# Examples:
+
+# Print memory report every minute instead of every hour
+# EARLYOOM_ARGS="-r 60"
+
+# Available minimum memory 5%
+# EARLYOOM_ARGS="-m 5"
+
+# Available minimum memory 15% and free minimum swap 5%
+# EARLYOOM_ARGS="-m 15 -s 5"
+
+# Avoid killing processes whose name matches this regexp
+# EARLYOOM_ARGS="--avoid '(^|/)(init|X|sshd|firefox)$'"
+
+# See more at `earlyoom -h'
+
+#chatgpt ajánlás1
+#EARLYOOM_ARGS="-r 3600 -n -m 15,5 -s 100,100 --avoid (^|/)(init|systemd|Xorg|sshd)$"
+
+#chatgpt ajánlás2
+#EARLYOOM_ARGS="-r 3600 -n -m 15,5 -s 80,70 --avoid '(^|/)(init|systemd|Xorg|sshd)$'"
+
+#chatgpt ajánlás3
+#EARLYOOM_ARGS="-r 3600 -n -m 15,5 -s 90,70 --avoid '(^|/)(init|systemd|Xorg|sshd)$'"
+
+#deepseek ajánlás1
+#EARLYOOM_ARGS="-r 1 -n -m 10,5 -s 2,1 --avoid '(^|/)(init|systemd|Xorg|sshd|awesome|tilix)$'"
+
+#deepseek ajánlás1
+EARLYOOM_ARGS="-r 0 -n -m 10,5 -s 2,1 --avoid '(^|/)(init|systemd|Xorg|sshd|awesome|tilix)$'"
+
+
