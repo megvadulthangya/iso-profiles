@@ -24,7 +24,7 @@ env:
   STACK_SLUG: testing-nvidia-stack
   VERSION_SUFFIX: respin
   ISO_PROFILES_BRANCH: modern-xlibre
-  BUILD_MIRROR: https://mirrors.manjaro.org/repo
+  BUILD_MIRROR: https://mirror.fcix.net
   KERNEL: linux618
 
 permissions:
